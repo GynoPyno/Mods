@@ -91,6 +91,17 @@ OWPlusNavalStallRepositionDisabled = false
 -- anche General.UpgradesTo. true = rollback alla rivendicazione nelle condizioni.
 OWPlusUpgradeClaimInPlanDisabled = false
 
+-- Sess.106 (richiesta utente: le diagnostiche non si cancellano, si spengono con un flag): diagnostiche temporanee di
+-- indagini chiuse o sospese. false = spente (nessun LOG, nessun thread); true = come prima. Nessuna cambia il comportamento.
+--  OWPLUS_UPG_DIAG_ENABLED:     [OWPlus-UPGDIAG] potenziamenti delle fabbriche degli avamposti (hook/lua/platoon.lua UnitUpgradeAI,
+--                               OWPlusLogConditions.lua OWPlusClaimFactoryUpgrade). Indagine chiusa: riga 74, Conoscenze_AI_54 §54.50.
+--  OWPLUS_PLATOON_DIAG_ENABLED: [OWPlus-DIAG-PLATOON] avvio e merge dei batch terra (hook/lua/platoon.lua HeroFightPlatoon,
+--                               hook/lua/AI/aiutilities.lua MergeWithNearbyStatePlatoons).
+-- La diagnostica navale e quella aerea hanno il loro flag in OWPlusNavalDiag.lua e OWPlusAirDiag.lua.
+OWPLUS_UPG_DIAG_ENABLED = false
+OWPLUS_PLATOON_DIAG_ENABLED = false
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' (false = spente)')
+
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {
     MAIN    = { land = 3, air = 2 },

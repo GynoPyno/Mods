@@ -12,11 +12,14 @@
 --   PLOTONE nuovo plotone navale (builder, composizione), poi a ogni giro dimensione,
 --           posizione, spostamento dall'ultimo giro e distanza dal nemico; fine plotone.
 -- Togliere: OWPLUS_NAVAL_DIAG_ENABLED = false (o eliminare il thread in overwhelmplusai.lua).
+-- Sess.106 (richiesta utente: le diagnostiche si spengono con un flag, non si cancellano): flag a false, diagnostica
+-- navale spenta: con il flag a false il thread non viene nemmeno avviato (overwhelmplusai.lua, OnCreateAI). Per
+-- riaccenderla in un test: true.
 
 local categories = categories
 local OWPlusNavalCatalogMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusNavalCatalog.lua')
 
-OWPLUS_NAVAL_DIAG_ENABLED = true
+OWPLUS_NAVAL_DIAG_ENABLED = false
 local OWPLUS_NAVAL_DIAG_INTERVAL = 60
 
 local SHIP = categories.MOBILE * categories.NAVAL

@@ -811,16 +811,19 @@ function OWPlusClaimFactoryUpgrade(aiBrain, locationType, techLevel, domainCateg
                             .. '" MAI partito (Upgrading=false a +15s, probabile CanFormPlatoon fallito) — claim rilasciato, ritento subito')
                         -- Sess.103 DIAGNOSTICA TEMPORANEA [OWPlus-UPGDIAG]: si sta potenziando un'ALTRA
                         -- fabbrica della base (falso "MAI partito")? Stato della rivendicata.
-                        local others = ''
-                        for _, f in mgr.FactoryManager.FactoryList or {} do
-                            if not f.Dead and f ~= factory and f:IsUnitState('Upgrading') then
-                                others = others .. ' ' .. tostring(f:GetEntityId()) .. '(' .. tostring(f.UnitId) .. ')'
+                        -- Sess.106: spenta dal flag OWPLUS_UPG_DIAG_ENABLED (OWPlusFactoryTargets.lua, false).
+                        if OWPlusFactoryTargetsMod.OWPLUS_UPG_DIAG_ENABLED then
+                            local others = ''
+                            for _, f in mgr.FactoryManager.FactoryList or {} do
+                                if not f.Dead and f ~= factory and f:IsUnitState('Upgrading') then
+                                    others = others .. ' ' .. tostring(f:GetEntityId()) .. '(' .. tostring(f.UnitId) .. ')'
+                                end
                             end
+                            local q = factory.GetCommandQueue and factory:GetCommandQueue() or {}
+                            LOG('[OWPlus-UPGDIAG] [' .. tostring(aiBrain.Nickname) .. '] ' .. tostring(locationType) .. ' "' .. tostring(label)
+                                .. '" MAI partito sulla rivendicata ' .. tostring(factory:GetEntityId()) .. ': Building=' .. tostring(factory:IsUnitState('Building'))
+                                .. ' coda=' .. table.getn(q) .. ' | altre fabbriche della base in potenziamento:' .. (others ~= '' and others or ' nessuna'))
                         end
-                        local q = factory.GetCommandQueue and factory:GetCommandQueue() or {}
-                        LOG('[OWPlus-UPGDIAG] [' .. tostring(aiBrain.Nickname) .. '] ' .. tostring(locationType) .. ' "' .. tostring(label)
-                            .. '" MAI partito sulla rivendicata ' .. tostring(factory:GetEntityId()) .. ': Building=' .. tostring(factory:IsUnitState('Building'))
-                            .. ' coda=' .. table.getn(q) .. ' | altre fabbriche della base in potenziamento:' .. (others ~= '' and others or ' nessuna'))
                     end
                     factory.OWPlusUpgradeClaimed = nil
                 end

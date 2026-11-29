@@ -168,6 +168,8 @@ AIBrain = Class(UvesoAIBrainClass) {
         if OWPlusNavalDiagMod.OWPLUS_NAVAL_DIAG_ENABLED then
             LOG('[overwhelmplusai] OnCreateAI: OK, avvio thread diagnostica navale')
             self:ForkThread(OWPlusNavalDiagMod.OWPlusNavalDiagThread)
+        else
+            LOG('[overwhelmplusai] OnCreateAI: diagnostica navale spenta (OWPLUS_NAVAL_DIAG_ENABLED = false), thread non avviato')
         end
 
         -- Sess.104: diagnostica aerea (produzione, nemici, plotoni), OWPlusAirDiag.lua. Solo log.

@@ -764,19 +764,23 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
             local aiBrain = self:GetBrain()
             aiBrain.OWPlusPlatoonSerial = (aiBrain.OWPlusPlatoonSerial or 0) + 1
             self.OWPlusSerial = aiBrain.OWPlusPlatoonSerial
-            local units, droppable = 0, 0
-            for _, u in self:GetPlatoonUnits() do
-                if not u.Dead then
-                    units = units + 1
-                    local hash = u.Blueprint and u.Blueprint.CategoriesHash
-                    if hash and (hash.INSIGNIFICANTUNIT or hash.POD or hash.DRONE or hash.OPERATION) then
-                        droppable = droppable + 1
+            -- Sess.106: il numero progressivo resta (serve anche alle etichette di [OWPlus-FORMATION]); LOG e thread di
+            -- traccia girano solo col flag OWPLUS_PLATOON_DIAG_ENABLED (OWPlusFactoryTargets.lua, false).
+            if OWPlusFactoryTargetsMod.OWPLUS_PLATOON_DIAG_ENABLED then
+                local units, droppable = 0, 0
+                for _, u in self:GetPlatoonUnits() do
+                    if not u.Dead then
+                        units = units + 1
+                        local hash = u.Blueprint and u.Blueprint.CategoriesHash
+                        if hash and (hash.INSIGNIFICANTUNIT or hash.POD or hash.DRONE or hash.OPERATION) then
+                            droppable = droppable + 1
+                        end
                     end
                 end
+                LOG('[OWPlus-DIAG-PLATOON] [' .. tostring(aiBrain.Nickname) .. '] ' .. OWPlusFormationLabel(self) .. ' avvio piano: unita\'=' .. units
+                    .. ' (scartabili da Uveso=' .. droppable .. ') t=' .. string.format('%.0f', GetGameTimeSeconds()))
+                self:ForkThread(OWPlusPlatoonSizeTrace)
             end
-            LOG('[OWPlus-DIAG-PLATOON] [' .. tostring(aiBrain.Nickname) .. '] ' .. OWPlusFormationLabel(self) .. ' avvio piano: unita\'=' .. units
-                .. ' (scartabili da Uveso=' .. droppable .. ') t=' .. string.format('%.0f', GetGameTimeSeconds()))
-            self:ForkThread(OWPlusPlatoonSizeTrace)
         end
         -- Sess.103: sblocco dei plotoni navali fermi (OWPlusNavalCatalog.lua). HeroFightPlatoon si
         -- richiama da solo col piano alternativo: un solo watcher per plotone.
@@ -944,7 +948,8 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
             -- Sess.103 DIAGNOSTICA TEMPORANEA [OWPlus-UPGDIAG] (richiesta utente): per i potenziamenti
             -- fabbrica degli avamposti, quale fabbrica ha preso il plotone rispetto a quella rivendicata
             -- da OWPlusClaimFactoryUpgrade, e in che stato era. Nessun cambiamento di comportamento.
-            local upgDiag = self.BuilderName and string.find(self.BuilderName, 'OWPlus Outpost', 1, true)
+            -- Sess.106: spenta dal flag OWPLUS_UPG_DIAG_ENABLED (OWPlusFactoryTargets.lua, false).
+            local upgDiag = OWPlusFactoryTargetsMod.OWPLUS_UPG_DIAG_ENABLED and self.BuilderName and string.find(self.BuilderName, 'OWPlus Outpost', 1, true)
                 and string.find(self.BuilderName, 'Factory Upgrade', 1, true)
             if upgDiag and not v.Dead then
                 local loc = self.PlatoonData and self.PlatoonData.LocationType
