@@ -129,6 +129,11 @@ end
 local prevClass = PlatoonFormManager
 local OWPlusAirCatalogMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusAirCatalog.lua')
 local OWPlusAirPatrolHookLogged = false
+-- Sess.106 (B31): flag e verdetto di raggiungibilita' per la diagnostica delle unita' di terra ferme.
+local OWPlusFactoryTargetsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusFactoryTargets.lua')
+local OWPlusLandReachMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLandReach.lua')
+LOG('[OWPlus-DIAG-LandIdle] PlatoonFormManager: OK, diagnostica unita\' di terra ferme '
+    .. (OWPlusFactoryTargetsMod.OWPLUS_LANDIDLE_DIAG_ENABLED and 'ATTIVA' or 'spenta (flag false)'))
 
 PlatoonFormManager = Class(prevClass) {
     -- Sess.101: pattuglia degli aerei in attesa (OWPlusAirCatalog.lua). Gli ordini Issue* si
@@ -202,6 +207,68 @@ PlatoonFormManager = Class(prevClass) {
         return total, idle, poolLocal, poolAll
     end,
 
+    -- Sess.106 (B31, unita' di terra ferme): composizione delle unita' di terra nell'ArmyPool. 'terra_totali' dice QUANTE
+    -- sono; qui si vede CHI sono (tipo di movimento, ID blueprint, distanza dalla partenza di MAIN) per sapere se sono
+    -- anfibie/hover prodotte dai builder nativi su mappa "WATER" (ipotesi dalla lettura del codice, non provata nei log).
+    -- Solo lettura: nessun effetto sul gioco. Flag OWPLUS_LANDIDLE_DIAG_ENABLED (OWPlusFactoryTargets.lua).
+    OWPlusLandIdleDiag = function(self, aiBrain, now)
+        local nick = tostring(aiBrain.Nickname)
+        local pool = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
+        if not pool then
+            LOG('[OWPlus-DIAG-LandIdle] [' .. nick .. '] ArmyPool assente: nessuna fotografia')
+            return
+        end
+        local sx, sz = aiBrain:GetArmyStartPos()
+        local byMotion = {}
+        local byId = {}
+        local total, near, far = 0, 0, 0
+        for _, u in pool:GetPlatoonUnits() do
+            if u and not u.Dead and EntityCategoryContains(OWPlusLandAttackCategory, u) then
+                total = total + 1
+                local bp = u.Blueprint
+                local motion = (bp and bp.Physics and bp.Physics.MotionType) or 'sconosciuto'
+                motion = string.gsub(motion, 'RULEUMT_', '')
+                byMotion[motion] = (byMotion[motion] or 0) + 1
+                local id = u.UnitId or (bp and bp.BlueprintId) or '?'
+                byId[id] = (byId[id] or 0) + 1
+                local pos = u:GetPosition()
+                if pos and sx and VDist2(pos[1], pos[3], sx, sz) < 150 then
+                    near = near + 1
+                else
+                    far = far + 1
+                end
+            end
+        end
+        local motionParts = {}
+        for m, n in byMotion do
+            table.insert(motionParts, m .. '=' .. n)
+        end
+        table.sort(motionParts)
+        local ids = {}
+        for id, n in byId do
+            table.insert(ids, { id = id, n = n })
+        end
+        table.sort(ids, function(a, b)
+            if a.n ~= b.n then
+                return a.n > b.n
+            end
+            return a.id < b.id
+        end)
+        local idParts = {}
+        for i = 1, math.min(12, table.getn(ids)) do
+            table.insert(idParts, ids[i].id .. '=' .. ids[i].n)
+        end
+        local verdict = 'n/a'
+        if OWPlusLandReachMod and OWPlusLandReachMod.OWPlusLandReachVerdict then
+            verdict = tostring(OWPlusLandReachMod.OWPlusLandReachVerdict(aiBrain, 'MAIN'))
+        end
+        LOG('[OWPlus-DIAG-LandIdle] [' .. nick .. '] t=' .. string.format('%.0f', now) .. ' ArmyPool terra=' .. total
+            .. ' | movimento: ' .. table.concat(motionParts, ' ')
+            .. ' | entro 150 dalla partenza=' .. near .. ' oltre=' .. far
+            .. ' | verdetto E1 da MAIN=' .. verdict
+            .. ' | ID piu\' numerosi: ' .. table.concat(idParts, ' '))
+    end,
+
     OWPlusLoopBodyDiag = function(self, builder, bType)
         -- Sess.100 parte 9: throttle PER BRAIN (prima era una variabile di modulo condivisa: con 2 IA
         -- ne loggava una sola per finestra, mescolando le serie) e nickname del brain in ogni riga.
@@ -236,6 +303,11 @@ PlatoonFormManager = Class(prevClass) {
                 LOG('[OWPlus-DIAG-LandAttack-Pool] [' .. tostring(aiBrain.Nickname) .. '] terra_totali=' .. tostring(land) .. ' terra_idle=' .. tostring(landIdle)
                     .. ' terra_ArmyPool=' .. tostring(landPool) .. ' terra_ArmyPool_tutta=' .. tostring(landPoolAll)
                     .. ' in_attesa_avamposti=' .. tostring(hold))
+                -- Sess.106 (B31): chi sono le unita' ferme. Una riga ogni 60 s per IA, solo col flag acceso.
+                if OWPlusFactoryTargetsMod.OWPLUS_LANDIDLE_DIAG_ENABLED and now - (aiBrain.OWPlusLandIdleDiagLast or -100) >= 60 then
+                    aiBrain.OWPlusLandIdleDiagLast = now
+                    self:OWPlusLandIdleDiag(aiBrain, now)
+                end
             end
         end
         -- Sess.100 parte 9: RIMOSSA la vecchia diagnostica sess.73 dei builder 'OWPlus Outpost' (PFMLoopBody_...).

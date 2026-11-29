@@ -97,10 +97,14 @@ OWPlusUpgradeClaimInPlanDisabled = false
 --                               OWPlusLogConditions.lua OWPlusClaimFactoryUpgrade). Indagine chiusa: riga 74, Conoscenze_AI_54 §54.50.
 --  OWPLUS_PLATOON_DIAG_ENABLED: [OWPlus-DIAG-PLATOON] avvio e merge dei batch terra (hook/lua/platoon.lua HeroFightPlatoon,
 --                               hook/lua/AI/aiutilities.lua MergeWithNearbyStatePlatoons).
+--  OWPLUS_LANDIDLE_DIAG_ENABLED: [OWPlus-DIAG-LandIdle] composizione delle unita' di terra ferme nell'ArmyPool (B31: chi sono, che
+--                               movimento hanno, a che distanza dalla partenza; hook/lua/sim/PlatoonFormManager.lua). Una riga ogni 60 s per IA.
 -- La diagnostica navale e quella aerea hanno il loro flag in OWPlusNavalDiag.lua e OWPlusAirDiag.lua.
 OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' (false = spente)')
+-- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
+OWPLUS_LANDIDLE_DIAG_ENABLED = true
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente)')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {
