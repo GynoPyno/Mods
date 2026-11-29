@@ -1,0 +1,14 @@
+name = "All Faction Quantum Gate - Child"
+uid = "e298002a-8e28-4fdb-a790-0d7247fbbe2b"
+version = 1
+description = "Child mod di All Faction Quantum Gate: a blueprint caricati, riporta le liste BuildableCategory dei 4 Quantum Gate alla somma di tutte le voci (gioco base + All Faction Quantum Gate + Wyvern Battle Pack), perche' FAF fonde gli elenchi per posizione e due mod sullo stesso elenco si sovrascrivono a vicenda"
+author = ""
+selectable = true
+enabled = true
+exclusive = false
+ui_only = false
+requires = { "8b2d7222-e15d-42d5-9c4d-29e9fff00002" }
+requiresNames = { "All Faction Quantum Gate" }
+conflicts = {}
+before = {}
+after = { "8b2d7222-e15d-42d5-9c4d-29e9fff00002", "9a9C61C0-1787-10DF-A0AD-BATTLEPACK005" }
