@@ -39,12 +39,14 @@ OWPlusUpgradeRows = {
     [3] = { {'urb1302', 'urb1402'}, {'urb1106', 'eurbmst2'}, {'eurbmst2', 'eurbmst3'}, {'urb1105', 'eurbest2'}, {'eurbest2', 'eurbest3'}, {'eurbmst3', 'brb1106'} }, -- Cybran
     [4] = { {'xsb1302', 'xsb1402'}, {'xsb1106', 'exsbmst2'}, {'exsbmst2', 'exsbmst3'}, {'xsb1105', 'exsbest2'}, {'exsbest2', 'exsbest3'}, {'exsbmst3', 'bsb1106'} }, -- Seraphim
 }
-OWPlusUpgradeTemplatesRef = nil
+-- ATTENZIONE: i moduli FAF sono in modalita' rigida: LEGGERE un global mai assegnato (o assegnato a nil) da' errore
+-- "access to nonexistent global variable" e blocca l'import a cascata. Per questo lo stato sta in una TABELLA (campo mancante = nil, ok).
+OWPlusUpgradeTemplatesState = { ref = false }
 
 -- Ritorna quante righe ha dovuto inserire (0 = tabella gia' completa o gia' controllata).
 function OWPlusEnsureUpgradeTemplates(who)
     local tbl = StructureUpgradeTemplates
-    if OWPlusUpgradeTemplatesRef == tbl then
+    if OWPlusUpgradeTemplatesState.ref == tbl then
         return 0
     end
     local added = 0
@@ -69,7 +71,7 @@ function OWPlusEnsureUpgradeTemplates(who)
             end
         end
     end
-    OWPlusUpgradeTemplatesRef = tbl
+    OWPlusUpgradeTemplatesState.ref = tbl
     LOG('[OWPlus-UPGTEMPL] OWPlusEnsureUpgradeTemplates(' .. tostring(who) .. '): OK, righe da ripristinare ' .. tostring(added) .. ', gia presenti ' .. tostring(present)
         .. ((added > 0 and who ~= 'caricamento') and ' (la tabella era stata riassegnata da un\'altra mod dopo il nostro hook)' or ''))
     return added
