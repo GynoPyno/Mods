@@ -22,38 +22,57 @@
 -- 1=UEF, 2=Aeon, 3=Cybran, 4=Seraphim.
 LOG('[AI-Uveso-child] upgradetemplates.lua: OK, registro upgrade path mancanti Jaggeds (estrattori + magazzini massa/energia) in StructureUpgradeTemplates')
 
--- Estrattori massa T3->T4 (unita' sperimentale ueb1402 & co.)
-table.insert(StructureUpgradeTemplates[1], {'ueb1302', 'ueb1402'}) -- UEF
-table.insert(StructureUpgradeTemplates[2], {'uab1302', 'uab1402'}) -- Aeon
-table.insert(StructureUpgradeTemplates[3], {'urb1302', 'urb1402'}) -- Cybran
-table.insert(StructureUpgradeTemplates[4], {'xsb1302', 'xsb1402'}) -- Seraphim
+-- Sess.105 (2026-11-29): CAUSA PROBABILE di "nessun estrattore T4 / magazzino T4 / generatore mai ordinato dall'IA" e del
+-- 50% di righe "Can't find StructureUpgradeTemplate" nel log: OrbitalWarsMod/hook/lua/upgradetemplates.lua RIASSEGNA
+-- 'UnitUpgradeTemplates = {...}' e 'StructureUpgradeTemplates = {...}' (assegnazione, non table.insert) ed e' applicato
+-- DOPO questa child mod (ordine degli hook nel log: ... ai-uveso-child, poi orbitalwarsmod): tutte le righe inserite prima
+-- vanno perse. Le righe sono quindi in una tabella dati + una funzione IDEMPOTENTE 'OWPlusEnsureUpgradeTemplates', chiamata
+-- sia al caricamento (qui sotto) sia al PRIMO USO a partita avviata (hook/lua/platoon.lua): se la tabella del modulo e'
+-- cambiata (identita' diversa dall'ultima controllata) rimette le righe mancanti. Funzione e tabella restano campi del modulo.
+-- Rollback: OWPlusUpgradeTemplateEnsureDisabled = true in OWPlusFactoryTargets.lua (la funzione non viene piu' chiamata a partita avviata).
+-- Estrattori massa T3->T4 (unita' sperimentale ueb1402 & co.); magazzini massa T1->T2->T3 e energia T1->T2->T3 (catene
+-- Jaggeds euebmst2/3, euebest2/3 & co.); magazzino ibrido Massa+Energia T4 (bab1106/beb1106/brb1106/bsb1106), ultimo
+-- gradino della catena magazzini massa (builder 'OWPlus Mass Storage Upgrade T4' da sess.97).
+OWPlusUpgradeRows = {
+    [1] = { {'ueb1302', 'ueb1402'}, {'ueb1106', 'euebmst2'}, {'euebmst2', 'euebmst3'}, {'ueb1105', 'euebest2'}, {'euebest2', 'euebest3'}, {'euebmst3', 'beb1106'} }, -- UEF
+    [2] = { {'uab1302', 'uab1402'}, {'uab1106', 'euabmst2'}, {'euabmst2', 'euabmst3'}, {'uab1105', 'euabest2'}, {'euabest2', 'euabest3'}, {'euabmst3', 'bab1106'} }, -- Aeon
+    [3] = { {'urb1302', 'urb1402'}, {'urb1106', 'eurbmst2'}, {'eurbmst2', 'eurbmst3'}, {'urb1105', 'eurbest2'}, {'eurbest2', 'eurbest3'}, {'eurbmst3', 'brb1106'} }, -- Cybran
+    [4] = { {'xsb1302', 'xsb1402'}, {'xsb1106', 'exsbmst2'}, {'exsbmst2', 'exsbmst3'}, {'xsb1105', 'exsbest2'}, {'exsbest2', 'exsbest3'}, {'exsbmst3', 'bsb1106'} }, -- Seraphim
+}
+OWPlusUpgradeTemplatesRef = nil
 
--- Magazzini massa T1->T2->T3 (catena propria Jaggeds euebmst2/3 & co.)
-table.insert(StructureUpgradeTemplates[1], {'ueb1106', 'euebmst2'})
-table.insert(StructureUpgradeTemplates[1], {'euebmst2', 'euebmst3'})
-table.insert(StructureUpgradeTemplates[2], {'uab1106', 'euabmst2'})
-table.insert(StructureUpgradeTemplates[2], {'euabmst2', 'euabmst3'})
-table.insert(StructureUpgradeTemplates[3], {'urb1106', 'eurbmst2'})
-table.insert(StructureUpgradeTemplates[3], {'eurbmst2', 'eurbmst3'})
-table.insert(StructureUpgradeTemplates[4], {'xsb1106', 'exsbmst2'})
-table.insert(StructureUpgradeTemplates[4], {'exsbmst2', 'exsbmst3'})
+-- Ritorna quante righe ha dovuto inserire (0 = tabella gia' completa o gia' controllata).
+function OWPlusEnsureUpgradeTemplates(who)
+    local tbl = StructureUpgradeTemplates
+    if OWPlusUpgradeTemplatesRef == tbl then
+        return 0
+    end
+    local added = 0
+    local present = 0
+    for fi, rows in ipairs(OWPlusUpgradeRows) do
+        local family = tbl[fi]
+        if family then
+            for _, row in ipairs(rows) do
+                local found = false
+                for _, e in ipairs(family) do
+                    if e[1] == row[1] and e[2] == row[2] then
+                        found = true
+                        break
+                    end
+                end
+                if found then
+                    present = present + 1
+                else
+                    table.insert(family, { row[1], row[2] })
+                    added = added + 1
+                end
+            end
+        end
+    end
+    OWPlusUpgradeTemplatesRef = tbl
+    LOG('[OWPlus-UPGTEMPL] OWPlusEnsureUpgradeTemplates(' .. tostring(who) .. '): OK, righe da ripristinare ' .. tostring(added) .. ', gia presenti ' .. tostring(present)
+        .. ((added > 0 and who ~= 'caricamento') and ' (la tabella era stata riassegnata da un\'altra mod dopo il nostro hook)' or ''))
+    return added
+end
 
--- Magazzini energia T1->T2->T3 (catena propria Jaggeds euebest2/3 & co.)
-table.insert(StructureUpgradeTemplates[1], {'ueb1105', 'euebest2'})
-table.insert(StructureUpgradeTemplates[1], {'euebest2', 'euebest3'})
-table.insert(StructureUpgradeTemplates[2], {'uab1105', 'euabest2'})
-table.insert(StructureUpgradeTemplates[2], {'euabest2', 'euabest3'})
-table.insert(StructureUpgradeTemplates[3], {'urb1105', 'eurbest2'})
-table.insert(StructureUpgradeTemplates[3], {'eurbest2', 'eurbest3'})
-table.insert(StructureUpgradeTemplates[4], {'xsb1105', 'exsbest2'})
-table.insert(StructureUpgradeTemplates[4], {'exsbest2', 'exsbest3'})
-
--- Magazzino ibrido Massa+Energia T4 (bab1106/beb1106/brb1106/bsb1106), ultimo
--- gradino della catena magazzini massa -- builder gia' esistente da sess.97
--- ('OWPlus Mass Storage Upgrade T4') ma mai completato dall'AI per lo stesso
--- identico motivo (commento originale: "funzionava solo se avviato a mano
--- dal giocatore" -- causa mai isolata prima d'ora).
-table.insert(StructureUpgradeTemplates[1], {'euebmst3', 'beb1106'})
-table.insert(StructureUpgradeTemplates[2], {'euabmst3', 'bab1106'})
-table.insert(StructureUpgradeTemplates[3], {'eurbmst3', 'brb1106'})
-table.insert(StructureUpgradeTemplates[4], {'exsbmst3', 'bsb1106'})
+OWPlusEnsureUpgradeTemplates('caricamento')

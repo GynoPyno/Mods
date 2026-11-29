@@ -62,6 +62,15 @@ OWPlusNavalAggressionDisabled = false
 -- anche se 'Amphibious'. true = rollback (la condizione risponde sempre vero, come prima).
 OWPlusLandReachGateDisabled = false
 
+-- Sess.105 (log del test con gli amici 22-29/11): "Can't find StructureUpgradeTemplate" era il 50% delle righe del log
+-- (209.948 su 422.102) e l'IA non ordinava MAI potenziamenti di estrattori, magazzini e generatori (solo fabbriche e difese).
+-- Causa probabile: OrbitalWarsMod riassegna StructureUpgradeTemplates dopo il nostro hook. Due flag, entrambi true = rollback:
+--  OWPlusUpgradeTemplateEnsureDisabled: non rimette le righe mancanti al primo uso (hook/lua/platoon.lua,
+--      OWPlusEnsureTemplatesAtUse; funzione in hook/lua/upgradetemplates.lua). Resta comunque l'inserimento al caricamento.
+--  OWPlusUpgradeWarnThrottleDisabled: un AIWarn per ogni scansione, come prima (invece di una riga ogni 300 s per tipo).
+OWPlusUpgradeTemplateEnsureDisabled = false
+OWPlusUpgradeWarnThrottleDisabled = false
+
 -- Sess.103 (misurato con [OWPlus-UPGDIAG], Conoscenze_AI_54 §54.50): le BuilderConditions di
 -- OWPlusLogConditions.lua le esegue un thread in background con cache, quindi la rivendicazione
 -- dentro una condizione non era mai sincrona con la formazione del plotone (19% di plotoni formati).

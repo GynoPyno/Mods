@@ -73,6 +73,33 @@ end
 -- nessun prefisso mod), sempre disponibile.
 local UUtils = import('/mods/AI-Uveso/lua/AI/uvesoutilities.lua')
 local UpgradeTemplatesMod = import('/lua/upgradetemplates.lua')
+-- Sess.105 (2026-11-29): OrbitalWarsMod riassegna StructureUpgradeTemplates DOPO il nostro hook (vedi hook/lua/upgradetemplates.lua):
+-- le nostre righe (estrattori T3->T4, magazzini, T4 ibrido) venivano perse e l'IA non ordinava mai quei potenziamenti. Al PRIMO
+-- uso (e ogni volta che la tabella del modulo cambia identita') si rimettono le righe mancanti. Idempotente e leggero (confronto
+-- di riferimento). Rollback: OWPlusFactoryTargetsMod.OWPlusUpgradeTemplateEnsureDisabled = true.
+local function OWPlusEnsureTemplatesAtUse(who)
+    if OWPlusFactoryTargetsMod.OWPlusUpgradeTemplateEnsureDisabled then
+        return
+    end
+    local ensure = UpgradeTemplatesMod.OWPlusEnsureUpgradeTemplates
+    if ensure then
+        ensure(who)
+    end
+end
+-- Sess.105: "Can't find StructureUpgradeTemplate" era il 50% di tutte le righe del log (~9.500 al minuto, ognuna costruita con
+-- debug.getinfo + gsub). Ora: una riga ogni 300 s per tipo di unita' e per IA. Rollback: OWPlusUpgradeWarnThrottleDisabled = true
+-- (comportamento precedente: un AIWarn per ogni scansione).
+local function OWPlusNoUpgradeTemplateWarn(aiBrain, who, unitId)
+    if OWPlusFactoryTargetsMod.OWPlusUpgradeWarnThrottleDisabled then
+        AIWarn('[' .. tostring(who) .. '] ERROR: Can\'t find StructureUpgradeTemplate for structure: ' .. repr(unitId))
+        return
+    end
+    local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
+    if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'NoUpgTpl_' .. tostring(who) .. '_' .. tostring(unitId), 300) then
+        LOG('[OWPlus-UPGTEMPL] [' .. tostring(aiBrain.Nickname) .. '] ' .. tostring(who) .. ': nessun StructureUpgradeTemplate per ' .. tostring(unitId)
+            .. ' (messaggio limitato a 1 ogni 300 s per tipo)')
+    end
+end
 -- Fase C (B16), sess.81: tetto ai retry di un singolo task difesa. Un task che
 -- fallisce ripetutamente (difesa modded senza posto valido, ingegnere sempre
 -- inadatto) veniva rimesso in coda all'infinito (1378 requeue osservati in game
@@ -311,6 +338,7 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
     -- (confermato: nessuna riga OWPlusExtractorUpgrade/ExtractorUpgradeAI nel
     -- log dopo il crash, per il resto della partita).
     local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
+    OWPlusEnsureTemplatesAtUse('OWPlusExtractorUpgrade')
     -- Do we have the eco to upgrade ?
     -- Sess.94: nome nudo non visibile qui (isolamento _G per modulo, stesso
     -- motivo di UpgradeTemplates sopra) -- accesso tramite UUtils importato.
@@ -400,7 +428,7 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
             else
                 TempID = aiBrain:FindUpgradeBP(v:GetUnitId(), StructureUpgradeTemplates[UnitBeingUpgradeFactionIndex])
                 if not TempID then
-                    AIWarn('['..string.gsub(debug.getinfo(1).source, ".*\(.*.lua)", "%1")..', line:'..debug.getinfo(1).currentline..'] *OWPlusExtractorUpgrade ERROR: Can\'t find StructureUpgradeTemplate for structure: ' .. repr(v:GetUnitId()) )
+                    OWPlusNoUpgradeTemplateWarn(aiBrain, 'OWPlusExtractorUpgrade', v:GetUnitId())
                 end
             end
             -- Check if we can build the upgrade
@@ -485,6 +513,7 @@ local OWPLUS_T4_ENERGY_GEN_IDS_PLATOON = { ueb1401 = true, uab1401 = true, urb14
 
 local function OWPlusEnergyGeneratorUpgrade(self, aiBrain, EnergyGeneratorUnitList, StructureUpgradeTemplates)
     local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
+    OWPlusEnsureTemplatesAtUse('OWPlusEnergyGeneratorUpgrade')
     local UpgradingBuilding = 0
     for k, v in EnergyGeneratorUnitList do
         if v and not v.Dead and not v:BeenDestroyed() and v:IsUnitState('Upgrading') then
@@ -510,7 +539,7 @@ local function OWPlusEnergyGeneratorUpgrade(self, aiBrain, EnergyGeneratorUnitLi
             local UnitBeingUpgradeFactionIndex = FactionToIndex[v.Blueprint.FactionCategory] or factionIndex
             local TempID = aiBrain:FindUpgradeBP(v:GetUnitId(), StructureUpgradeTemplates[UnitBeingUpgradeFactionIndex])
             if not TempID then
-                AIWarn('[OWPlusEnergyGeneratorUpgrade] ERROR: Can\'t find StructureUpgradeTemplate for structure: ' .. repr(v:GetUnitId()))
+                OWPlusNoUpgradeTemplateWarn(aiBrain, 'OWPlusEnergyGeneratorUpgrade', v:GetUnitId())
             elseif not v:CanBuild(TempID) then
                 AIWarn('[OWPlusEnergyGeneratorUpgrade] ERROR: Can\'t upgrade structure with StructureUpgradeTemplate: ' .. repr(v:GetUnitId()))
             else
@@ -900,9 +929,10 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                     WARN('[OWPlus-child UnitUpgradeAI] Can\'t find UnitUpgradeTemplate for mobile unit: ' .. tostring(v.UnitId))
                 end
             elseif not upgradeID then
+                OWPlusEnsureTemplatesAtUse('UnitUpgradeAI')
                 upgradeID = aiBrain:FindUpgradeBP(v.UnitId, UpgradeTemplatesMod.StructureUpgradeTemplates[UnitBeingUpgradeFactionIndex])
                 if not upgradeID then
-                    WARN('[OWPlus-child UnitUpgradeAI] Can\'t find StructureUpgradeTemplate for structure: ' .. tostring(v.UnitId) .. '  faction: ' .. tostring(v.Blueprint.FactionCategory))
+                    OWPlusNoUpgradeTemplateWarn(aiBrain, 'OWPlus-child UnitUpgradeAI ' .. tostring(v.Blueprint.FactionCategory), v.UnitId)
                 end
             end
             if upgradeID and EntityCategoryContains(categories.STRUCTURE, v) and not v:CanBuild(upgradeID) then
@@ -1081,6 +1111,7 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
         -- 3. blueprint di arrivo
         local factionToIndex = { UEF = 1, AEON = 2, CYBRAN = 3, SERAPHIM = 4, NOMADS = 5 }
         local factionIndex = factionToIndex[target.Blueprint.FactionCategory] or aiBrain:GetFactionIndex()
+        OWPlusEnsureTemplatesAtUse('OWPlusClaimUpgrade')
         local upgradeID = aiBrain:FindUpgradeBP(target.UnitId, UpgradeTemplatesMod.StructureUpgradeTemplates[factionIndex])
         local source = 'UpgradeTemplates'
         if not upgradeID then
