@@ -71,6 +71,18 @@ OWPlusLandReachGateDisabled = false
 OWPlusUpgradeTemplateEnsureDisabled = false
 OWPlusUpgradeWarnThrottleDisabled = false
 
+-- Sess.105 (E3, avamposti navali; log 22-29/11: 88-104 difese per avamposto, plotoni navali fermi 5-14 min):
+--  OWPlusNavalOutpostDefenseCap: tetto TOTALE di difese (tutti i tier, tutti i tipi) possedute + in coda per ogni avamposto
+--      navale; la coda non accoda piu' cio' che e' gia' in coda (doppioni). true su ...CapDisabled = come prima.
+--  OWPlusNavalDefenseClearance: distanza minima di una difesa da qualsiasi cantiere navale (corsie d'uscita libere);
+--      ...ClearanceDisabled = true -> posizionamento come prima.
+--  OWPlusNavalStallRepositionDisabled: true = il watcher dei plotoni navali fermi su cella senza etichetta Water non li sposta.
+OWPlusNavalOutpostDefenseCap = 24
+OWPlusNavalOutpostDefenseCapDisabled = false
+OWPlusNavalDefenseClearance = 16
+OWPlusNavalDefenseClearanceDisabled = false
+OWPlusNavalStallRepositionDisabled = false
+
 -- Sess.103 (misurato con [OWPlus-UPGDIAG], Conoscenze_AI_54 §54.50): le BuilderConditions di
 -- OWPlusLogConditions.lua le esegue un thread in background con cache, quindi la rivendicazione
 -- dentro una condizione non era mai sincrona con la formazione del plotone (19% di plotoni formati).

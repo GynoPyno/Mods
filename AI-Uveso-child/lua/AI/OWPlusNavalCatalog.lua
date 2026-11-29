@@ -195,6 +195,25 @@ local function OWPlusShipyardPoints(aiBrain)
     return points
 end
 
+-- Sess.105 (E3): i punti di tutti i cantieri navali dell'armata (compresi quelli prenotati) per le difese degli avamposti
+-- navali (hook/lua/platoon.lua). Misura sul log 22-29/11: avamposti con 88-104 difese e navi ferme dentro i cantieri.
+-- Si prende una volta per task e si controlla ogni candidato con OWPlusNavalPointClearOfYards.
+function OWPlusNavalYardPoints(aiBrain)
+    return OWPlusShipyardPoints(aiBrain)
+end
+
+-- true se (x, z) sta ad almeno minDist da tutti i punti dati
+function OWPlusNavalPointClearOfYards(yards, x, z, minDist)
+    local min2 = minDist * minDist
+    for _, p in ipairs(yards) do
+        local dx, dz = p[1] - x, p[2] - z
+        if dx * dx + dz * dz < min2 then
+            return false
+        end
+    end
+    return true
+end
+
 -- Restituisce {x, y, z} oppure nil. center = {x, y, z} (marker della base navale o centro della
 -- base). Primo punto valido dal centro verso l'esterno: cantieri compatti ma mai piu' vicini di
 -- OWPLUS_SHIPYARD_MIN_SPACING. maxRadius: fino a dove cercare (sess.102: dentro il raggio della
@@ -608,7 +627,7 @@ local function OWPlusNavalStallTarget(aiBrain, platoon, pos, NavUtils)
     end
     local myLabel = NavUtils.GetLabel('Water', { pos[1], GetSurfaceHeight(pos[1], pos[3]), pos[3] })
     if not myLabel then
-        return nil, 'nessuna etichetta Water nella posizione del plotone'
+        return nil, 'nessuna etichetta Water nella posizione del plotone', 'nolabel'
     end
     local cat = platoon.PlatoonData.TargetSearchCategory or (categories.ALLUNITS - categories.AIR)
     local enemies = aiBrain:GetUnitsAroundPoint(cat, pos, OWPLUS_NAVAL_STALL_SEARCH_RADIUS, 'Enemy') or {}
@@ -629,6 +648,26 @@ local function OWPlusNavalStallTarget(aiBrain, platoon, pos, NavUtils)
         return nil, table.getn(enemies) .. ' nemici visti, ' .. inWater .. ' in acqua controllati, nessuno nella stessa distesa d\'acqua'
     end
     return best, 'a ' .. string.format('%.0f', math.sqrt(bestDist)) .. ' su ' .. table.getn(enemies) .. ' nemici visti'
+end
+
+-- Cella d'acqua con etichetta 'Water' piu' vicina a pos: anelli da 8 a 120 (passo 8), 16 direzioni per anello.
+-- Restituisce {x, y, z} oppure nil. Nessun effetto collaterale (solo letture del terreno e di NavUtils).
+local function OWPlusNavalNearestWater(pos, NavUtils)
+    local r = 8
+    while r <= 120 do
+        local start = Random(0, 359) * math.pi / 180
+        for i = 0, 15 do
+            local a = start + 2 * math.pi * i / 16
+            local x = pos[1] + r * math.cos(a)
+            local z = pos[3] + r * math.sin(a)
+            local p = { x, GetSurfaceHeight(x, z), z }
+            if OWPlusInWater(p) and NavUtils.GetLabel('Water', p) then
+                return p
+            end
+        end
+        r = r + 8
+    end
+    return nil
 end
 
 function OWPlusNavalStallWatcher(platoon)
@@ -659,8 +698,23 @@ function OWPlusNavalStallWatcher(platoon)
                 LOG('[OWPlus-NAVALSTALL] ' .. label .. ' fermo da 2 min a ' .. where .. ' ma con ' .. near
                     .. ' nemici entro ' .. OWPLUS_NAVAL_STALL_ENEMY_RADIUS .. ': sta combattendo, nessuno sblocco')
             else
-                local target, why = OWPlusNavalStallTarget(aiBrain, platoon, pos, NavUtils)
-                if target then
+                local target, why, code = OWPlusNavalStallTarget(aiBrain, platoon, pos, NavUtils)
+                if not target and code == 'nolabel' and not OWPlusFactoryTargetsMod.OWPlusNavalStallRepositionDisabled then
+                    -- Sess.105 (E3): misura sul log 22-29/11: 12 volte "nessuna etichetta Water nella posizione del plotone" e 2-3
+                    -- plotoni (37-42 unita') fermi da 5-14 minuti. Il plotone sta su una cella che la mappa di navigazione non
+                    -- considera acqua (accanto al cantiere, in secca): si cerca la cella d'acqua con etichetta piu' vicina
+                    -- (anelli da 8 a 120) e si sposta li'; al controllo successivo (2 min) riparte la ricerca normale del bersaglio.
+                    local wp = OWPlusNavalNearestWater(pos, NavUtils)
+                    if wp then
+                        LOG('[OWPlus-NAVALSTALL] ' .. label .. ' fermo da 2 min a ' .. where .. ' su cella senza etichetta Water: OK, sposto in acqua a ('
+                            .. string.format('%.0f', wp[1]) .. ',' .. string.format('%.0f', wp[3]) .. ') a '
+                            .. string.format('%.0f', VDist2(pos[1], pos[3], wp[1], wp[3])))
+                        platoon:Stop()
+                        platoon:MoveToLocation(wp, false)
+                    else
+                        LOG('[OWPlus-NAVALSTALL] ' .. label .. ' fermo da 2 min a ' .. where .. ' su cella senza etichetta Water: nessuna cella d\'acqua entro 120, nessun intervento')
+                    end
+                elseif target then
                     LOG('[OWPlus-NAVALSTALL] ' .. label .. ' fermo da 2 min a ' .. where .. ' senza nemici vicini: OK, attacco in movimento verso ('
                         .. string.format('%.0f', target[1]) .. ',' .. string.format('%.0f', target[3]) .. ') ' .. why)
                     platoon:Stop()

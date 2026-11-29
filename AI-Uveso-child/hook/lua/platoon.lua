@@ -121,14 +121,16 @@ local OWPLUS_TIER_DEFENSES_ENABLED = true
 -- costruibile entro maxTries tentativi. Non verifica CanBuild (capacita'
 -- ingegnere) — quello resta un gate separato a carico del chiamante, perche' e'
 -- indipendente dalla posizione.
-local function OWPlusFindModdedBuildSpot(aiBrain, bpId, centerPos, radiusMin, radiusMax, maxTries)
+-- Sess.105 (E3): 'isClearFn' opzionale (x, z) -> bool: se presente, un candidato deve passarla prima di CanBuildStructureAt
+-- (avamposti navali: lontano dai cantieri). Senza, comportamento identico a prima.
+local function OWPlusFindModdedBuildSpot(aiBrain, bpId, centerPos, radiusMin, radiusMax, maxTries, isClearFn)
     local tries = 0
     while tries < maxTries do
         local a = math.rad(Random(0, 359))
         local d = Random(radiusMin, radiusMax)
         local cx = centerPos[1] + math.cos(a) * d
         local cz = centerPos[3] + math.sin(a) * d
-        if aiBrain:CanBuildStructureAt(bpId, { cx, 0, cz }) then
+        if (not isClearFn or isClearFn(cx, cz)) and aiBrain:CanBuildStructureAt(bpId, { cx, 0, cz }) then
             return { cx, centerPos[2], cz }
         end
         tries = tries + 1
@@ -2639,7 +2641,11 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                 end
                                 local bonusIds = OWPlusOutpostDefensePool.OWPlusGetBonusIdList(aiBrain, activeTier)
                                 local groundCount, aaCount, bonusCount, shieldCount, artilleryCount, tacticalMDCount = 0, 0, 0, 0, 0, 0
+                                local ownedDefTotal = 0
                                 for d, _ in OWPlusOutpostOwnership.OWPlusGetOwnedUnits(aiBrain, outpostKey) do
+                                    if EntityCategoryContains(categories.STRUCTURE * (categories.DEFENSE + categories.SHIELD), d) then
+                                        ownedDefTotal = ownedDefTotal + 1
+                                    end
                                     local dId = string.lower(tostring(d.UnitId))
                                     local isBonus = false
                                     for _, bId in bonusIds do
@@ -2695,8 +2701,53 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                 if isNavalOutpost then
                                     bonusTarget, artilleryTarget = 0, 0
                                 end
-                                local groundNeeded = math.max(0, groundTarget - groundCount)
-                                local aaNeeded = math.max(0, aaTarget - aaCount)
+                                -- Sess.105 (E3): avamposti NAVALI -- (1) niente doppioni: cio' che e' gia' in coda per classe
+                                -- (terra/antinave, AA, scudi, missile difesa tattica) si sottrae al mancante invece di riaccodarlo
+                                -- ogni 60 s (misura: coda lunga 13, 3.082 "task rimesso in coda"); (2) tetto TOTALE per avamposto
+                                -- = difese possedute (tutti i tier) + in coda <= OWPlusNavalOutpostDefenseCap (24; misura: 39-112
+                                -- per avamposto, tetti per tipo e tier sommati, nessun tetto totale). Gli SMD (tiro unico) restano
+                                -- fuori dal tetto. Flag: OWPlusNavalOutpostDefenseCapDisabled (true = come prima).
+                                local capActive = isNavalOutpost and not OWPlusFactoryTargetsMod.OWPlusNavalOutpostDefenseCapDisabled
+                                local pendG, pendA, pendS, pendT, pendTotal = 0, 0, 0, 0, 0
+                                local capSlots = 999999
+                                if capActive then
+                                    for _, qt in queue do
+                                        if qt.action == 'build' then
+                                            pendTotal = pendTotal + 1
+                                            if qt.label == 'scudo' then
+                                                pendS = pendS + 1
+                                            elseif qt.label == 'missile difesa tattica' then
+                                                pendT = pendT + 1
+                                            elseif not qt.label and qt.unitType then
+                                                local qid = string.lower(tostring(qt.unitType))
+                                                local qIsAA = string.find(qid, 'aadefense', 1, true) ~= nil
+                                                if not qIsAA and __blueprints and __blueprints[qid] then
+                                                    local okAA, isAA = pcall(EntityCategoryContains, categories.ANTIAIR, qid)
+                                                    qIsAA = okAA and isAA and true or false
+                                                end
+                                                if qIsAA then
+                                                    pendA = pendA + 1
+                                                else
+                                                    pendG = pendG + 1
+                                                end
+                                            end
+                                        end
+                                    end
+                                    capSlots = (OWPlusFactoryTargetsMod.OWPlusNavalOutpostDefenseCap or 24) - ownedDefTotal - pendTotal
+                                    LOG('[OWPlus-NAVAL] Outpost (' .. outpostKey .. '): difese possedute ' .. ownedDefTotal .. ', in coda ' .. pendTotal
+                                        .. ' (terra/antinave ' .. pendG .. ', AA ' .. pendA .. ', scudi ' .. pendS .. ', missile difesa tattica ' .. pendT
+                                        .. '), tetto ' .. tostring(OWPlusFactoryTargetsMod.OWPlusNavalOutpostDefenseCap or 24) .. ', posti residui ' .. capSlots)
+                                end
+                                local function takeCapSlots(n)
+                                    if not capActive then
+                                        return n
+                                    end
+                                    local k = math.min(n, math.max(capSlots, 0))
+                                    capSlots = capSlots - k
+                                    return k
+                                end
+                                local groundNeeded = takeCapSlots(math.max(0, groundTarget - groundCount - pendG))
+                                local aaNeeded = takeCapSlots(math.max(0, aaTarget - aaCount - pendA))
                                 if groundNeeded > 0 or aaNeeded > 0 then
                                     local pickMainline = OWPlusOutpostDefensePool.OWPlusPickTierMainline
                                     if isNavalOutpost then
@@ -2726,7 +2777,7 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                 -- dell'anello perimetrale 10-18 di terra/AA) e un 'label' leggibile
                                 -- per distinguerli nel log di successo/fallimento a valle (l'utente
                                 -- verifica da remoto solo via log, non puo' guardare lo schermo).
-                                local shieldNeeded = math.max(0, shieldTarget - shieldCount)
+                                local shieldNeeded = takeCapSlots(math.max(0, shieldTarget - shieldCount - pendS))
                                 local artilleryNeeded = math.max(0, artilleryTarget - artilleryCount)
                                 if shieldNeeded > 0 or artilleryNeeded > 0 then
                                     local missingShield, missingArtillery = OWPlusOutpostDefensePool.OWPlusPickTierShieldArtillery(
@@ -2742,7 +2793,7 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                 -- Fase G (sess.88): Missile Difesa Tattica mancante — stesso
                                 -- principio di scudi/artiglieria sopra (crescita nel tempo, anello
                                 -- interno, label per il log).
-                                local tacticalMDNeeded = math.max(0, tacticalMDTarget - tacticalMDCount)
+                                local tacticalMDNeeded = takeCapSlots(math.max(0, tacticalMDTarget - tacticalMDCount - pendT))
                                 if tacticalMDNeeded > 0 then
                                     local missingTacticalMD = OWPlusOutpostDefensePool.OWPlusPickTacticalMissileDefense(
                                         aiBrain, activeTier, tacticalMDNeeded)
@@ -3281,9 +3332,36 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                                 defRadiusMin, defRadiusMax = 20, 32
                                             end
                                         end
+                                        -- Sess.105 (E3): avamposto navale -> la difesa sta ad almeno OWPlusNavalDefenseClearance
+                                        -- (16) da OGNI cantiere navale dell'armata (corsie d'uscita libere). Misura: 88-104 difese
+                                        -- per avamposto con anello 20-32 che toccava i cantieri a 32. Candidati scartati se vicini
+                                        -- a un cantiere (12 tentativi, poi l'ultimo candidato come prima). Flag:
+                                        -- OWPlusNavalDefenseClearanceDisabled.
+                                        local navalIsClear = nil
+                                        if navalDefense and not OWPlusFactoryTargetsMod.OWPlusNavalDefenseClearanceDisabled then
+                                            local navalCat = import('/mods/AI-Uveso-child/lua/AI/OWPlusNavalCatalog.lua')
+                                            local navalYards = navalCat.OWPlusNavalYardPoints(aiBrain)
+                                            local navalClearance = OWPlusFactoryTargetsMod.OWPlusNavalDefenseClearance or 16
+                                            navalIsClear = function(x, z)
+                                                return navalCat.OWPlusNavalPointClearOfYards(navalYards, x, z, navalClearance)
+                                            end
+                                        end
                                         local defAngle = math.rad(Random(0, 359))
                                         local defDist = Random(defRadiusMin, defRadiusMax)
                                         local defensePos = { outpostPos[1] + math.cos(defAngle) * defDist, outpostPos[2], outpostPos[3] + math.sin(defAngle) * defDist }
+                                        if navalIsClear then
+                                            local clearTries = 0
+                                            while clearTries < 12 and not navalIsClear(defensePos[1], defensePos[3]) do
+                                                defAngle = math.rad(Random(0, 359))
+                                                defDist = Random(defRadiusMin, defRadiusMax)
+                                                defensePos = { outpostPos[1] + math.cos(defAngle) * defDist, outpostPos[2], outpostPos[3] + math.sin(defAngle) * defDist }
+                                                clearTries = clearTries + 1
+                                            end
+                                            if clearTries > 0 then
+                                                LOG('[OWPlus-NAVAL] Outpost (' .. outpostKey .. '): difesa lontana dai cantieri, ' .. clearTries .. ' candidati scartati'
+                                                    .. (navalIsClear(defensePos[1], defensePos[3]) and '' or ' (nessun posto libero entro 12 tentativi, uso l\'ultimo)'))
+                                            end
+                                        end
                                         -- Fix sess.78 (septies): 'e.factionCategory' non esiste su nessun
                                         -- unit object (verificato: zero riferimenti in vanilla/FAF/AI-Uveso)
                                         -- — risultava sempre nil, quindi defFactionIndex cadeva sempre sul
@@ -3378,7 +3456,8 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                                 if navalDefense then
                                                     modRadiusMin, modRadiusMax = defRadiusMin, defRadiusMax
                                                 end
-                                                local buildWorldPos = OWPlusFindModdedBuildSpot(aiBrain, defLiteralId, outpostPos, modRadiusMin, modRadiusMax, 8)
+                                                local buildWorldPos = OWPlusFindModdedBuildSpot(aiBrain, defLiteralId, outpostPos, modRadiusMin, modRadiusMax,
+                                                    navalIsClear and 20 or 8, navalIsClear)
                                                 if not buildWorldPos then
                                                     LOG('[OWPlus-WARN] Outpost (' .. outpostKey .. '): CanBuildStructureAt ha rifiutato tutte le 8 posizioni per '
                                                         .. defLiteralId .. ', task rimesso in coda')
