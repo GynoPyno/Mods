@@ -1,6 +1,11 @@
-# Branch temporaneo tracciamento-tutte-mod-temp: traccia TUTTE le mod
-# presenti nella cartella (whitelist disattivata rispetto al branch
-# principale, dove resta attiva — vedi sviluppo--autonomo-avamposti).
+# Branch unico di sviluppo (develop): traccia TUTTE le mod presenti nella
+# cartella, mod-genitore comprese (nessuna whitelist). Su origin/main e sui
+# branch vecchi resta invece la whitelist: non passare mai a quei commit,
+# git cancellerebbe dal disco le mod che non contengono.
 
 # Escludi file temporanei/backup
 *.bak
+
+# Escludi file compilati Python
+__pycache__/
+*.pyc
