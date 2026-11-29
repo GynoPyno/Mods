@@ -543,5 +543,46 @@ function ModBlueprints(all_bps)
             end
         end
     end
+
+    -- Sess.106 (B26): armi disattivate da FAF all'avvio dell'unita' ("The total time to fire muzzles is longer than the
+    -- RateOfFire allows, aborting weapon setup"; log del test con gli amici 28/11: 'Heavy Phasic Autogun' di xsa0306 4.620 volte,
+    -- 'Neutron Cluster Bomb' di umr_a0301 11 volte; nessun'altra unita' ha l'errore). Il controllo del motore
+    -- (DefaultProjectileWeapon.lua) usa il numero di MuzzleBones del rack, NON MuzzleSalvoSize: (bocche - 1) x MuzzleSalvoDelay
+    -- > 1/RateOfFire = arma abortita (uguaglianza ammessa). xsa0306: 3 bocche x 0,4 = 0,8 s contro 0,556 s; umr_a0301: 8 bocche
+    -- (non 6) x 0,2 = 1,4 s contro 0,5 s. Si abbassa SOLO MuzzleSalvoDelay, al centesimo di secondo inferiore del massimo ammesso
+    -- (cadenza, danno e numero di colpi restano quelli di Antares). Stessa formula del blocco Rezta-ueo qui sopra.
+    -- Flag di ripristino: OWPlusSalvoTimingFixDisabled = true (armi di nuovo disattivate, come prima).
+    local OWPlusSalvoTimingFixDisabled = false
+    local OWPlusSalvoTimingUnits = { xsa0306 = true, umr_a0301 = true }
+    if OWPlusSalvoTimingFixDisabled then
+        LOG('[AntaresUnitPack-child] ModBlueprints: OWPlusSalvoTimingFixDisabled=true, tempi delle salve di xsa0306/umr_a0301 invariati (armi disattivate dal motore)')
+    else
+        local checked, fixed = 0, 0
+        for id, bp in pairs(all_bps.Unit) do
+            if OWPlusSalvoTimingUnits[string.lower(id)] and bp.Weapon then
+                for i, weapon in ipairs(bp.Weapon) do
+                    if weapon.RackBones and weapon.MuzzleSalvoDelay and weapon.RateOfFire and weapon.RateOfFire > 0 then
+                        checked = checked + 1
+                        local bones = 0
+                        for _, rack in ipairs(weapon.RackBones) do
+                            bones = bones + table.getn(rack.MuzzleBones or {})
+                        end
+                        bones = bones / table.getn(weapon.RackBones)
+                        local window = 1 / weapon.RateOfFire
+                        if bones > 1 and (bones - 1) * weapon.MuzzleSalvoDelay > window then
+                            local oldDelay = weapon.MuzzleSalvoDelay
+                            weapon.MuzzleSalvoDelay = math.floor(window / (bones - 1) * 100) / 100
+                            fixed = fixed + 1
+                            LOG('[AntaresUnitPack-child] ModBlueprints: ' .. id .. ' arma "' .. tostring(weapon.Label) .. '" salva corretta: ' .. bones
+                                .. ' bocche, MuzzleSalvoDelay ' .. oldDelay .. ' -> ' .. weapon.MuzzleSalvoDelay .. ' (catena ' .. string.format('%.2f', (bones - 1) * weapon.MuzzleSalvoDelay)
+                                .. ' s contro ' .. string.format('%.3f', window) .. ' s ammessi; cadenza ' .. weapon.RateOfFire .. ' invariata)')
+                        end
+                    end
+                end
+            end
+        end
+        LOG('[AntaresUnitPack-child] ModBlueprints: tempi delle salve, armi controllate ' .. checked .. ' (attese 4: xsa0306 x2, umr_a0301 x2), corrette ' .. fixed
+            .. ' (attese 3: xsa0306 x2 e la Bomb a 8 bocche di umr_a0301; la Bomb centrale a 3 bocche e\' gia\' nei tempi)')
+    end
 end
 
