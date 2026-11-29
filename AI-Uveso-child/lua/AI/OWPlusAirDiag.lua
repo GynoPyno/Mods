@@ -248,6 +248,77 @@ local function PlatoonStats(units)
     return live, roles, t
 end
 
+-- Sess.105 (feedback aria, piano punto 4A): contesto attorno a un plotone, per stimare PERCHE' perde unita' senza hook sulla morte.
+-- Solo letture: minaccia antiaerea della cella (mappa delle minacce), antiaeree nemiche entro 100 (comprese quelle dei caccia),
+-- caccia nemici entro 100. Le antiaeree fisse/di terra = antiaeree totali - caccia.
+local function AirEnv(aiBrain, pos)
+    if not pos or not pos[1] then
+        return nil
+    end
+    local threat = aiBrain:GetThreatAtPosition(pos, 1, true, 'AntiAir') or 0
+    local aaAll = aiBrain:GetNumUnitsAroundPoint(categories.ANTIAIR, pos, 100, 'Enemy') or 0
+    local fighters = aiBrain:GetNumUnitsAroundPoint(categories.AIR * categories.MOBILE * categories.ANTIAIR, pos, 100, 'Enemy') or 0
+    return { threat = threat, groundAA = math.max(0, aaAll - fighters), fighters = fighters }
+end
+
+local function AirMassOf(units)
+    local m = 0
+    for _, u in ipairs(units) do
+        if not u.Dead then
+            local bp = u:GetBlueprint()
+            m = m + ((bp.Economy and bp.Economy.BuildCostMass) or 0)
+        end
+    end
+    return m
+end
+
+-- Scheda di fine plotone: cosa e' successo e causa probabile. Stima, non una misura: l'ultima rilevazione e' fino a 30 s
+-- prima della fine e non si sa chi ha sparato (nessun hook sulla morte).
+local function AirBatchCard(aiBrain, nick, e, now)
+    local maxS = e.maxSize or 0
+    local lastS = e.lastSize or maxS
+    local esito
+    if lastS <= maxS * 0.5 then
+        esito = 'probabilmente DISTRUTTO (ultima rilevazione con ' .. lastS .. ' su ' .. maxS .. ')'
+    elseif lastS >= maxS then
+        esito = 'probabilmente SCIOLTO con tutte le unita (ultima rilevazione ' .. lastS .. ' su ' .. maxS .. ')'
+    else
+        esito = 'misto (ultima rilevazione ' .. lastS .. ' su ' .. maxS .. ')'
+    end
+    local env = e.env
+    local causa = 'non determinabile'
+    local envText = 'nessun dato'
+    if env then
+        envText = 'minaccia antiaerea della cella ' .. string.format('%.0f', env.threat) .. ', antiaeree nemiche di terra entro 100: ' .. env.groundAA
+            .. ', caccia nemici entro 100: ' .. env.fighters
+        if env.groundAA >= 3 and env.fighters < 3 then
+            causa = 'contraerea di terra'
+        elseif env.fighters >= 3 and env.groundAA < 3 then
+            causa = 'caccia nemici'
+        elseif env.fighters >= 3 and env.groundAA >= 3 then
+            causa = 'contraerea di terra + caccia nemici'
+        elseif env.threat > 0 then
+            causa = 'minaccia antiaerea della cella senza unita vicine (strutture fuori raggio?)'
+        else
+            causa = 'nessuna minaccia aerea vicina (fuoco di terra, combattimento al suolo o fine del compito)'
+        end
+    end
+    local lossText = 'nessuna perdita visibile'
+    if e.firstLossT then
+        lossText = 'prima perdita (sotto il 70%) dopo ' .. Fmt(e.firstLossT - e.born) .. ' s a ' .. tostring(e.firstLossDist) .. ' dal nemico'
+    end
+    LOG('[OWPlus-AIR-DIAG] [' .. nick .. '] SCHEDA #' .. e.id .. ' "' .. tostring(e.builder) .. '": vissuto ' .. Fmt(now - e.born) .. ' s, ' .. esito
+        .. '; ' .. lossText .. '; massa al picco ' .. Fmt(e.massMax or 0) .. ' (ultima ' .. Fmt(e.massNow or 0) .. '); ambiente all\'ultima posizione: '
+        .. envText .. ' -> causa probabile: ' .. causa)
+    -- bilancio cumulato dei plotoni distrutti (stima) per IA
+    if lastS <= maxS * 0.5 then
+        aiBrain.OWPlusAirDiagLostMass = (aiBrain.OWPlusAirDiagLostMass or 0) + (e.massMax or 0)
+        aiBrain.OWPlusAirDiagLostPlatoons = (aiBrain.OWPlusAirDiagLostPlatoons or 0) + 1
+        LOG('[OWPlus-AIR-DIAG] [' .. nick .. '] BILANCIO plotoni aerei distrutti (stima): ' .. aiBrain.OWPlusAirDiagLostPlatoons
+            .. ' plotoni, massa persa cumulata ' .. Fmt(aiBrain.OWPlusAirDiagLostMass))
+    end
+end
+
 local function ReportPlatoons(aiBrain, nick)
     local pool = aiBrain:GetPlatoonUniquelyNamed('ArmyPool')
     local now = GetGameTimeSeconds()
@@ -284,12 +355,21 @@ local function ReportPlatoons(aiBrain, nick)
             e.lastSize = live
             local pos = p:GetPlatoonPosition()
             e.lastPos = pos and { pos[1], pos[2], pos[3] } or e.lastPos
+            -- scheda (Sess.105): massa, prima perdita, ambiente
+            e.massNow = AirMassOf(p:GetPlatoonUnits() or {})
+            if e.massNow > (e.massMax or 0) then e.massMax = e.massNow end
+            if not e.firstLossT and live < e.maxSize * 0.7 then
+                e.firstLossT = now
+                e.firstLossDist = DistToEnemy(aiBrain, pos)
+            end
+            e.env = AirEnv(aiBrain, pos) or e.env
             table.insert(kept, e)
             table.insert(alive, '#' .. e.id .. ':' .. live)
         else
             LOG('[OWPlus-AIR-DIAG] [' .. nick .. '] PLOTONE #' .. e.id .. ' FINITO (sciolto o distrutto) builder "' .. tostring(e.builder)
                 .. '" vissuto ' .. Fmt(now - e.born) .. ' s, dimensione massima ' .. e.maxSize .. ', ultima ' .. tostring(e.lastSize or e.maxSize)
                 .. ', distanza dal nemico all\'ultima posizione ' .. DistToEnemy(aiBrain, e.lastPos))
+            AirBatchCard(aiBrain, nick, e, now)
         end
     end
     aiBrain.OWPlusAirDiagPlatoons = kept
