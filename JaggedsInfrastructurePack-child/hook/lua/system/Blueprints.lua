@@ -66,6 +66,12 @@ function ModBlueprints(all_bps)
     --                      su massa T3, energia T3 e T4
     -- In tutte le modalita' il log scrive i campi di potenziamento dei magazzini T3/T4 dopo ModBlueprints.
     local OWPlusStorageT4FromEnergyMode = 'off'
+    -- Sess.105 (2026-11-29, Prova 1): il T4 ibrido ha DUE copie (Jaggeds, con UpgradesFrom = magazzino di massa T3, e BlackOps,
+    -- senza); in partita risulta attiva quella BlackOps (diag: UpgradesFrom=nil). Il clic sull'icona di costruzione
+    -- (ui/game/construction.lua:1407) tratta 'nessun UpgradesFrom' come 'non e' un potenziamento' e non avvia l'ordine; lo shortcut si'.
+    -- true = imposta UpgradesFrom del T4 = magazzino di massa T3 della fazione (SENZA UpgradesFromBase, che ha rotto tutto in 4121c7ba).
+    -- false = comportamento di prima. Indipendente dalla modalita' energia sopra.
+    local OWPlusStorageT4SetUpgradesFrom = true
     local OWPlusStorageT4Family = {
         { energy = 'euabest3', mass = 'euabmst3', t4 = 'bab1106', root = 'uab1106' },   -- Aeon
         { energy = 'euebest3', mass = 'euebmst3', t4 = 'beb1106', root = 'ueb1106' },   -- UEF
@@ -93,14 +99,24 @@ function ModBlueprints(all_bps)
             if e.BuildableCategory then
                 cats = table.concat(e.BuildableCategory, ',')
             end
-            return 'UpgradesFrom=' .. tostring(g.UpgradesFrom) .. ' UpgradesFromBase=' .. tostring(g.UpgradesFromBase)
+            return 'Source=' .. tostring(bp.Source) .. ' UpgradesFrom=' .. tostring(g.UpgradesFrom) .. ' UpgradesFromBase=' .. tostring(g.UpgradesFromBase)
                 .. ' UpgradesTo=' .. tostring(g.UpgradesTo) .. ' BuildableCategory={' .. cats .. '}'
         end
         local applied = 0
+        local fixedFrom = 0
         for _, f in ipairs(OWPlusStorageT4Family) do
             local src = byId[f.energy]
             local srcMass = byId[f.mass]
             local dst = byId[f.t4]
+            if OWPlusStorageT4SetUpgradesFrom and dst then
+                dst.General = dst.General or {}
+                local fromNow = dst.General.UpgradesFrom
+                if not fromNow or fromNow == '' or fromNow == 'none' then
+                    dst.General.UpgradesFrom = f.mass
+                    fixedFrom = fixedFrom + 1
+                    LOG('[JaggedsInfrastructurePack-child] ModBlueprints: OK, ' .. f.t4 .. ' UpgradesFrom impostato a ' .. f.mass .. ' (prima: ' .. tostring(fromNow) .. ')')
+                end
+            end
             if mode ~= 'off' then
                 if src and dst then
                     src.General = src.General or {}
@@ -145,6 +161,7 @@ function ModBlueprints(all_bps)
             LOG('[JaggedsInfrastructurePack-child] ModBlueprints: diag ' .. f.energy .. ' ' .. Fields(src))
             LOG('[JaggedsInfrastructurePack-child] ModBlueprints: diag ' .. f.t4 .. ' ' .. Fields(dst))
         end
+        LOG('[JaggedsInfrastructurePack-child] ModBlueprints: UpgradesFrom dei T4 impostato su ' .. fixedFrom .. ' di 4 (flag OWPlusStorageT4SetUpgradesFrom=' .. tostring(OWPlusStorageT4SetUpgradesFrom) .. ')')
         if mode ~= 'off' then
             LOG('[JaggedsInfrastructurePack-child] ModBlueprints: percorsi energia -> T4 applicati ' .. applied .. ' di 4 (modalita "' .. mode .. '")')
         else
