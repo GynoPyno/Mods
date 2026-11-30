@@ -83,6 +83,14 @@ OWPlusNavalDefenseClearance = 16
 OWPlusNavalDefenseClearanceDisabled = false
 OWPlusNavalStallRepositionDisabled = false
 
+-- Sess.106 (economia, 30/11; Conoscenze_AI_54 §54.68): nel 28192146 i primi 4 T3->T4 in parallelo (tetto 5) hanno fatto passare l'energia
+-- dal 98% a 0% in 15 s e sotto il 10% per 3 minuti: il T4 Jaggeds ha mantenimento 750 energia/s contro 54 del T3 e nessuno li mette in
+-- pausa. Decisione dell'utente: tetto di parallelismo piu' basso (non il gate sul margine di energia).
+--  OWPlusT4ParallelCap: numero massimo di estrattori T3->T4 in potenziamento nello stesso momento (era 5).
+--  OWPlusT4ParallelCapDisabled: true = rollback al tetto 5 di prima (hook/lua/platoon.lua, OWPlusExtractorUpgrade).
+OWPlusT4ParallelCap = 2
+OWPlusT4ParallelCapDisabled = false
+
 -- Sess.103 (misurato con [OWPlus-UPGDIAG], Conoscenze_AI_54 §54.50): le BuilderConditions di
 -- OWPlusLogConditions.lua le esegue un thread in background con cache, quindi la rivendicazione
 -- dentro una condizione non era mai sincrona con la formazione del plotone (19% di plotoni formati).
@@ -104,7 +112,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente)')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

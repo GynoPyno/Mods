@@ -459,6 +459,12 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
     local maxParallel
     if techLevel == 'TECH3' then
         maxParallel = 5
+        -- Sess.106 (economia): tetto piu' basso (OWPlusT4ParallelCap = 2, OWPlusFactoryTargets.lua) per non far crollare l'energia con
+        -- piu' T4 completati insieme (mantenimento 750/s ciascuno). Rollback: OWPlusT4ParallelCapDisabled = true. Il LOG sotto mostra
+        -- il tetto effettivo ('inUpgrade=a/N').
+        if not OWPlusFactoryTargetsMod.OWPlusT4ParallelCapDisabled then
+            maxParallel = OWPlusFactoryTargetsMod.OWPlusT4ParallelCap or 5
+        end
         if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'ExtractorT3T4MaxParallel', 15) then
             LOG('[OWPlus-DBG] OWPlusExtractorUpgrade(TECH3->TECH4): OK, tetto fisso applicato (inUpgrade=' .. tostring(UpgradingBuilding) .. '/' .. tostring(maxParallel) .. ')')
         end
