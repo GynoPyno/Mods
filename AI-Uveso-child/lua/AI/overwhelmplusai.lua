@@ -188,6 +188,16 @@ AIBrain = Class(UvesoAIBrainClass) {
         else
             LOG('[overwhelmplusai] OnCreateAI: diagnostica claim avamposti spenta (OWPLUS_CLAIM_DIAG_ENABLED = false), thread non avviato')
         end
+
+        -- Sess.106 (economia): riga [OWPlus-ECON2] ogni 15 s (unita' contro tetto, reddito e richiesta, estrattori per tier con i T4,
+        -- fabbriche, Paragon), OWPlusEconDiag.lua. Solo log; estende il [OWPlus-ECON] gia' esistente senza modificarlo.
+        local OWPlusEconDiagMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusEconDiag.lua')
+        if OWPlusEconDiagMod.OWPLUS_ECON_DIAG_ENABLED then
+            LOG('[overwhelmplusai] OnCreateAI: OK, avvio thread diagnostica economia (ECON2)')
+            self:ForkThread(OWPlusEconDiagMod.OWPlusEconDiagThread)
+        else
+            LOG('[overwhelmplusai] OnCreateAI: diagnostica economia spenta (OWPLUS_ECON_DIAG_ENABLED = false), thread non avviato')
+        end
     end,
 
     -- Fix sess.77: root cause reale del "buco nero" post tier-up inseguito per
