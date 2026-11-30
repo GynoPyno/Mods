@@ -178,6 +178,16 @@ AIBrain = Class(UvesoAIBrainClass) {
             LOG('[overwhelmplusai] OnCreateAI: OK, avvio thread diagnostica aerea')
             self:ForkThread(OWPlusAirDiagMod.OWPlusAirDiagThread)
         end
+
+        -- Sess.106 (B19): diagnostica dei claim degli avamposti (slot, plotoni di claim, ingegneri di MAIN, trasporti),
+        -- OWPlusClaimDiag.lua. Solo log, una riga ogni 30 s.
+        local OWPlusClaimDiagMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusClaimDiag.lua')
+        if OWPlusClaimDiagMod.OWPLUS_CLAIM_DIAG_ENABLED then
+            LOG('[overwhelmplusai] OnCreateAI: OK, avvio thread diagnostica claim avamposti')
+            self:ForkThread(OWPlusClaimDiagMod.OWPlusClaimDiagThread)
+        else
+            LOG('[overwhelmplusai] OnCreateAI: diagnostica claim avamposti spenta (OWPLUS_CLAIM_DIAG_ENABLED = false), thread non avviato')
+        end
     end,
 
     -- Fix sess.77: root cause reale del "buco nero" post tier-up inseguito per
