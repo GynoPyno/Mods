@@ -14,11 +14,21 @@
 --   paragon     HasParagon (PriorityManager di Uveso: porta il rapporto di potenziamento estrattori al massimo)
 --   moltiplicatore  CheatMult/BuildMult correnti dell'IA
 -- Spegnere: OWPLUS_ECON_DIAG_ENABLED = false (il thread non viene avviato, overwhelmplusai.lua, OnCreateAI).
+--
+-- Sess.107 (buco di energia a 7:00-8:00 del 28238846: richiesta 8.591/s contro reddito 1.106/s, il log non diceva chi consumava):
+-- con il magazzino di energia sotto il 15% scrive anche una riga [OWPlus-ECON-USO] con le unita' in costruzione/potenziamento
+-- (ingegneri, fabbriche, strutture) e, per le prime 5 per costo, il consumo di energia al secondo STIMATO (BuildCostEnergy /
+-- BuildTime x GetBuildRate() del costruttore, bersaglio da GetFocusUnit()). Stima a pieno ritmo, non il consumo reale.
+-- Spegnere solo questa parte: OWPLUS_ECON_USAGE_DIAG_ENABLED = false. Massimo OWPLUS_ECON_USAGE_MAX_LINES righe per IA.
 
 local categories = categories
 
 OWPLUS_ECON_DIAG_ENABLED = true       -- true SOLO per la prova della prossima partita (indagine economia aperta)
 local OWPLUS_ECON_DIAG_INTERVAL = 15
+
+OWPLUS_ECON_USAGE_DIAG_ENABLED = true   -- true SOLO finche' l'indagine sul buco di energia e' aperta (28238846, 7:00-8:00)
+local OWPLUS_ECON_USAGE_THRESHOLD = 0.15
+local OWPLUS_ECON_USAGE_MAX_LINES = 120
 
 local EXTRACTOR = categories.STRUCTURE * categories.MASSEXTRACTION
 local EXT_T1 = EXTRACTOR * categories.TECH1
@@ -28,6 +38,7 @@ local EXT_T4 = EXTRACTOR * categories.EXPERIMENTAL     -- i T4 Jaggeds (xx1402) 
 local FAC_T1 = categories.STRUCTURE * categories.FACTORY * categories.TECH1
 local FAC_T2 = categories.STRUCTURE * categories.FACTORY * categories.TECH2
 local FAC_T3 = categories.STRUCTURE * categories.FACTORY * categories.TECH3
+local USAGE_BUILDERS = categories.ENGINEER + categories.FACTORY + categories.STRUCTURE
 
 local function Fmt(x)
     return string.format('%.0f', x)
@@ -88,6 +99,74 @@ local function ParagonText(aiBrain)
     return 'paragon=' .. tostring(hasParagon == true) .. ' moltiplicatore=' .. tostring(aiBrain.CheatMult) .. '/' .. tostring(aiBrain.BuildMult)
 end
 
+-- Consumo di energia al secondo che 'builder' causa lavorando su 'target', a pieno ritmo.
+local function UsageEnergyPerSecond(builder, target)
+    local bp = target:GetBlueprint()
+    local eco = bp and bp.Economy
+    if eco and eco.BuildTime and eco.BuildTime > 0 and eco.BuildCostEnergy then
+        return eco.BuildCostEnergy / eco.BuildTime * builder:GetBuildRate()
+    end
+    return 0
+end
+
+local function UsageBuilderKind(u)
+    if EntityCategoryContains(categories.ENGINEER, u) then return 'ingegneri' end
+    if EntityCategoryContains(categories.FACTORY, u) then return 'fabbriche' end
+    return 'strutture'
+end
+
+-- Riga [OWPlus-ECON-USO], oppure nil se l'energia non e' sotto la soglia o le righe sono finite.
+local function UsageLine(aiBrain)
+    local ratio = aiBrain:GetEconomyStoredRatio('ENERGY')
+    if ratio >= OWPLUS_ECON_USAGE_THRESHOLD then
+        return nil
+    end
+    aiBrain.OWPlusEconUsageLines = (aiBrain.OWPlusEconUsageLines or 0) + 1
+    if aiBrain.OWPlusEconUsageLines > OWPLUS_ECON_USAGE_MAX_LINES then
+        return nil
+    end
+    local groups, kinds, total, active = {}, { ingegneri = 0, fabbriche = 0, strutture = 0 }, 0, 0
+    for _, u in aiBrain:GetListOfUnits(USAGE_BUILDERS, false) or {} do
+        if u and not u.Dead and (u:IsUnitState('Building') or u:IsUnitState('Upgrading')) then
+            active = active + 1
+            local kind = UsageBuilderKind(u)
+            kinds[kind] = kinds[kind] + 1
+            local key, perSec = 'senza-bersaglio(' .. tostring(u.UnitId) .. ')', 0
+            local target = u:GetFocusUnit()
+            if target and not target.Dead then
+                key = tostring(target.UnitId)
+                local ok, value = pcall(UsageEnergyPerSecond, u, target)
+                if ok and value then
+                    perSec = value
+                end
+            end
+            local g = groups[key]
+            if not g then
+                g = { n = 0, e = 0 }
+                groups[key] = g
+            end
+            g.n = g.n + 1
+            g.e = g.e + perSec
+            total = total + perSec
+        end
+    end
+    local top = {}
+    for key, g in groups do
+        table.insert(top, { key = key, n = g.n, e = g.e })
+    end
+    table.sort(top, function(a, b) return a.e > b.e end)
+    local parts = ''
+    for i = 1, 5 do
+        if top[i] then
+            parts = parts .. (i > 1 and ', ' or '') .. top[i].key .. ' x' .. top[i].n .. '=' .. Fmt(top[i].e) .. '/s'
+        end
+    end
+    return '[OWPlus-ECON-USO] ' .. tostring(aiBrain.Name) .. ' [' .. tostring(aiBrain.Nickname) .. '] t=' .. Fmt(GetGameTimeSeconds())
+        .. 's | energia magazzino=' .. Fmt(ratio * 100) .. '% richiesta=' .. Fmt(aiBrain:GetEconomyRequested('ENERGY') * 10)
+        .. '/s stimato=' .. Fmt(total) .. '/s | costruttori attivi=' .. active .. ' (ingegneri=' .. kinds.ingegneri .. ' fabbriche=' .. kinds.fabbriche
+        .. ' strutture=' .. kinds.strutture .. ') | primi 5 bersagli: ' .. parts
+end
+
 function OWPlusEconDiagReport(aiBrain)
     local now = GetGameTimeSeconds()
     LOG('[OWPlus-ECON2] ' .. tostring(aiBrain.Name) .. ' [' .. tostring(aiBrain.Nickname) .. '] t=' .. Fmt(now) .. 's | ' .. UnitText(aiBrain)
@@ -95,11 +174,22 @@ function OWPlusEconDiagReport(aiBrain)
         .. ' | ' .. ExtractorText(aiBrain)
         .. ' | ' .. FactoryText(aiBrain)
         .. ' | ' .. ParagonText(aiBrain))
+    if OWPLUS_ECON_USAGE_DIAG_ENABLED then
+        local ok, line = pcall(UsageLine, aiBrain)
+        if ok then
+            if line then
+                LOG(line)
+            end
+        elseif not aiBrain.OWPlusEconUsageWarned then
+            aiBrain.OWPlusEconUsageWarned = true
+            WARN('[OWPlus-ECON-USO] ' .. tostring(aiBrain.Name) .. ' errore nel rapporto d\'uso (segnalato una volta): ' .. tostring(line))
+        end
+    end
 end
 
 function OWPlusEconDiagThread(aiBrain)
     WaitSeconds(OWPLUS_ECON_DIAG_INTERVAL)
-    LOG('[OWPlus-ECON2] ' .. tostring(aiBrain.Name) .. ' OWPlusEconDiagThread: OK, avviato (ogni ' .. OWPLUS_ECON_DIAG_INTERVAL .. ' s)')
+    LOG('[OWPlus-ECON2] ' .. tostring(aiBrain.Name) .. ' OWPlusEconDiagThread: OK, avviato (ogni ' .. OWPLUS_ECON_DIAG_INTERVAL .. ' s) | uso energia con magazzino sotto il ' .. Fmt(OWPLUS_ECON_USAGE_THRESHOLD * 100) .. '%=' .. tostring(OWPLUS_ECON_USAGE_DIAG_ENABLED))
     while aiBrain and not aiBrain:IsDefeated() do
         local ok, err = pcall(OWPlusEconDiagReport, aiBrain)
         if not ok then
