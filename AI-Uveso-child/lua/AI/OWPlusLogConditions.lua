@@ -920,6 +920,15 @@ end
 function OWPlusHasUnclaimedOutpost(aiBrain)
     if not aiBrain.OWPlusSubBases then return false end
     aiBrain.OWPlusOutpostClaimed = aiBrain.OWPlusOutpostClaimed or {}
+    -- Sess.107 (B22, decisione utente 09/12): tetto esplicito di avamposti per armata (OWPlusFactoryTargets.lua, OWPlusOutpostCap).
+    -- Raggiunto il tetto non c'e' nessun avamposto "da rivendicare": spegne anche la scorta di trasporti dedicata.
+    local capReached, capCount = OWPlusFactoryTargetsMod.OWPlusOutpostCapReached(aiBrain)
+    if capReached then
+        if OWPlusDebugThrottle(aiBrain, 'OutpostCapReached', 30) then
+            LOG('[OWPlus] OWPlusHasUnclaimedOutpost: tetto avamposti raggiunto (' .. capCount .. '/' .. tostring(OWPlusFactoryTargetsMod.OWPlusOutpostCap) .. '), nessun nuovo claim')
+        end
+        return false
+    end
     for slotKey, _ in aiBrain.OWPlusSubBases do
         if string.sub(slotKey, 1, 3) == 'OUT' and not aiBrain.OWPlusOutpostClaimed[slotKey] then
             return true

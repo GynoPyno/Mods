@@ -40,7 +40,10 @@ BuilderGroup {
         BuilderConditions = {
             { OWPlusLogCond, 'OWPlusHasUnclaimedOutpost', {} },
             { UCBC, 'OWPlusHasFreeEngineerAtLocation', { 'MAIN', ENG } },
-            { EBC,  'GreaterThanEconStorageRatio', { 0.10, 0.20 } },
+            -- Sess.107 (B19, decisione utente 09/12): soglia di massa 0,10 -> 0,03. Nel 28238846 il magazzino di massa era allo 0%
+            -- da 15 a 25 min (l'IA spende tutto prima che salga al 10%) e per ~12 minuti non e' partito nessun claim pur con
+            -- slot, ingegneri e trasporti liberi (Conoscenze_AI_54 §54.69). Il costo del claim (viaggio + ingegnere T1) e' basso.
+            { EBC,  'GreaterThanEconStorageRatio', { 0.03, 0.20 } },
         },
         BuilderType = 'Any',
         BuilderData = {

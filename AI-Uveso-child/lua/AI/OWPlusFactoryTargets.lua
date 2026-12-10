@@ -91,6 +91,35 @@ OWPlusNavalStallRepositionDisabled = false
 OWPlusT4ParallelCap = 2
 OWPlusT4ParallelCapDisabled = false
 
+-- Sess.107 (B19/B22, partita 28238846 dell'08/12, decisione dell'utente 09/12): i plotoni di claim di OWPlusDispersedBuildAI non
+-- sciolgono mai lo slot InstanceCount (6) sul percorso di successo: da 28,5 min i claim erano fermi con 6/6 (plotone piu' vecchio da
+-- 2.100 s). Il rilascio dello slot sblocca i claim, quindi serve un tetto esplicito di avamposti (oggi se ne tengono 9 su 39 slot).
+--  OWPlusClaimSlotReleaseDisabled: true = rollback, nessun rilascio dello slot (come prima). Solo per gli avamposti OUT#.
+--  OWPlusOutpostCap: numero massimo di avamposti OUT# rivendicati insieme per armata (conta aiBrain.OWPlusOutpostClaimed).
+--  OWPlusOutpostCapDisabled: true = nessun tetto (come prima).
+OWPlusClaimSlotReleaseDisabled = false
+OWPlusOutpostCap = 12
+OWPlusOutpostCapDisabled = false
+
+-- Un solo punto di decisione per il tetto: lo usano la condizione del builder (OWPlusHasUnclaimedOutpost, OWPlusLogConditions.lua) e il
+-- piano (OWPlusDispersedBuildAI, hook/lua/platoon.lua), che e' l'autorita': le condizioni girano in un thread con cache e piu' plotoni
+-- possono partire insieme. Ritorna (raggiunto, conteggio).
+function OWPlusOutpostCapReached(aiBrain)
+    local count = 0
+    local claimed = aiBrain and aiBrain.OWPlusOutpostClaimed
+    if claimed then
+        for slotKey, isClaimed in claimed do
+            if isClaimed and string.sub(slotKey, 1, 3) == 'OUT' then
+                count = count + 1
+            end
+        end
+    end
+    if OWPlusOutpostCapDisabled then
+        return false, count
+    end
+    return count >= OWPlusOutpostCap, count
+end
+
 -- Sess.103 (misurato con [OWPlus-UPGDIAG], Conoscenze_AI_54 §54.50): le BuilderConditions di
 -- OWPlusLogConditions.lua le esegue un thread in background con cache, quindi la rivendicazione
 -- dentro una condizione non era mai sincrona con la formazione del plotone (19% di plotoni formati).
@@ -112,7 +141,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled))
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

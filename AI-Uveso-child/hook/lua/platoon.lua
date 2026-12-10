@@ -1384,6 +1384,16 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
         -- cons.BuildStructures.
         if targetLocType == 'OWPlusOutpostPool' then
             aiBrain.OWPlusOutpostClaimed = aiBrain.OWPlusOutpostClaimed or {}
+            -- Sess.107 (B22, decisione utente 09/12): tetto esplicito di avamposti per armata. Qui il controllo e' autoritativo
+            -- (la condizione del builder gira in un thread con cache e piu' plotoni possono partire insieme): stesso criterio,
+            -- OWPlusFactoryTargets.lua OWPlusOutpostCapReached. Rollback: OWPlusOutpostCapDisabled = true.
+            local capReached, capCount = OWPlusFactoryTargetsMod.OWPlusOutpostCapReached(aiBrain)
+            if capReached then
+                LOG('[OWPlus] OWPlusDispersedBuildAI: tetto avamposti raggiunto (' .. capCount .. '/' .. tostring(OWPlusFactoryTargetsMod.OWPlusOutpostCap) .. '), claim non avviato')
+                WaitTicks(1)
+                self:PlatoonDisband()
+                return
+            end
             local chosenKey
             -- Sess.102 (test del 2026-10-16: 21 avamposti navali registrati, 1 solo rivendicato su 56
             -- rivendicazioni): alternanza terra/mare. Se l'ultima rivendicazione era di terra e c'e' un
@@ -3704,6 +3714,18 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                     end
                 end
             end)
+        end
+
+        -- Sess.107 (B19, partita 28238846): rilascio esplicito dello slot InstanceCount del builder di claim. Il percorso di
+        -- successo non scioglieva mai il plotone (nessun PlatoonDisband dopo la riga ~1553): i 6 slot restavano occupati per sempre
+        -- (plotone piu' vecchio da 2.100 s) e da 28,5 min i claim erano fermi. Stesso rimedio di UnitUpgradeAI (sess.98):
+        -- RemoveHandle libera lo slot SENZA sciogliere il plotone ne' toccare l'ingegnere (resta registrato al manager
+        -- dell'avamposto): comportamento dell'ingegnere invariato. Solo per gli avamposti OUT#. Rollback: OWPlusClaimSlotReleaseDisabled.
+        if not OWPlusFactoryTargetsMod.OWPlusClaimSlotReleaseDisabled and targetLocType and string.sub(targetLocType, 1, 3) == 'OUT'
+            and self.BuilderHandle then
+            LOG('[OWPlus] OWPlusDispersedBuildAI: OK, rilascio esplicito InstanceCount slot (B19) per builder "' .. tostring(self.BuilderName) .. '" a ' .. tostring(targetLocType))
+            self.BuilderHandle:RemoveHandle(self)
+            self.BuilderHandle = nil
         end
     end,
 
