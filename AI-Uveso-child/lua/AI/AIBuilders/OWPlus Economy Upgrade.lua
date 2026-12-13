@@ -114,7 +114,9 @@ BuilderGroup {
             -- Sess.95 (sexies): il solo assoluto si e' rivelato irrisorio con
             -- l'economia scalata del test (storage a 2+ milioni) -- ENTRAMBI i
             -- vincoli richiesti insieme (assoluto E ratio 0.80), non uno o l'altro.
-            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH1, 40000, 0.80, 'Energy Storage Upgrade T2' } },
+            -- Sess.108: il 5° parametro 'true' (forceNeedsRatio) fa richiedere la ratio anche al ramo 'force' del gate (che era
+            -- sempre vero e a 6-9,5 min avviava un magazzino da 20.000-90.000 energia con reddito di 390-900/s).
+            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH1, 40000, 0.80, 'Energy Storage Upgrade T2', true } },
             { OWPlusLogCond, 'OWPlusDebugUpgradeProgress', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH1, categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 'Energy Storage T1->T2' } },
         },
         BuilderType = 'Any',
@@ -128,7 +130,7 @@ BuilderGroup {
         FormRadius = 10000,
         BuilderConditions = {
             -- Sess.95 (sexies): stessi due vincoli (40000 assoluto + 0.80 ratio) del builder T2 sopra
-            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 40000, 0.80, 'Energy Storage Upgrade T3' } },
+            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 40000, 0.80, 'Energy Storage Upgrade T3', true } },
             { OWPlusLogCond, 'OWPlusDebugUpgradeProgress', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH3, 'Energy Storage T2->T3' } },
         },
         BuilderType = 'Any',

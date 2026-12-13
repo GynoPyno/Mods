@@ -101,6 +101,14 @@ OWPlusClaimSlotReleaseDisabled = false
 OWPlusOutpostCap = 12
 OWPlusOutpostCapDisabled = false
 
+-- Sess.108 (energia, log 28254609/28254930/28258307 del 12-13/12, decisioni dell'utente 13/12; Conoscenze_AI_54 §54.70):
+-- (1) Magazzini energia T2/T3 Jaggeds: a 6-9,5 min in tutte e tre le partite un magazzino da 20.000-90.000 energia partiva con
+--     reddito di 390-900/s e lasciava l'energia a 0% per 1,5-3 min. Il ramo 'force' di OWPlusEnergyStorageAbsoluteGate era sempre vero
+--     (cap = max(1, 20% di total) non supera mai total), quindi il gate "assoluto 40000 + ratio 80%" non filtrava niente.
+--     OWPlusStorageForceRatioDisabled: true = rollback, il 'force' dei magazzini passa senza ratio (come prima). Vale solo per i
+--     builder 'Energy Storage Upgrade T2/T3' (5° parametro true in OWPlus Economy Upgrade.lua), NON per il generatore T4.
+OWPlusStorageForceRatioDisabled = false
+
 -- Un solo punto di decisione per il tetto: lo usano la condizione del builder (OWPlusHasUnclaimedOutpost, OWPlusLogConditions.lua) e il
 -- piano (OWPlusDispersedBuildAI, hook/lua/platoon.lua), che e' l'autorita': le condizioni girano in un thread con cache e piu' plotoni
 -- possono partire insieme. Ritorna (raggiunto, conteggio).
@@ -141,7 +149,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled))
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

@@ -507,7 +507,13 @@ end
 -- nulla. Richiesta esplicita utente: ENTRAMBI i vincoli insieme (AND), non uno
 -- o l'altro -- assoluto (energia stoccata davvero utile in valore) E ratio
 -- (percentuale piena, come richiesto originariamente) devono essere veri.
-function OWPlusEnergyStorageAbsoluteGate(aiBrain, sourceCategory, minStoredEnergy, eRatio, label)
+-- Sess.108 (energia, log 28254609/28254930/28258307; Conoscenze_AI_54 §54.70): il ramo 'force' di questa funzione era SEMPRE
+-- vero (cap = max(1, 20% di total) non supera mai total, quindi 'total >= cap' non e' mai falso con 1+ unita'): il gate
+-- "assoluto 40000 + ratio 0.80" non filtrava niente e a 6-9,5 min un magazzino T2/T3 da 20.000-90.000 energia partiva con
+-- reddito di 390-900/s (energia a 0% per 1,5-3 min). Sesto parametro forceNeedsRatio: se true (solo i builder
+-- 'Energy Storage Upgrade T2/T3') il 'force' passa solo con la ratio ok; il generatore T4 (platoon.lua) non lo passa e resta
+-- com'era. Rollback: OWPlusFactoryTargets.OWPlusStorageForceRatioDisabled = true.
+function OWPlusEnergyStorageAbsoluteGate(aiBrain, sourceCategory, minStoredEnergy, eRatio, label, forceNeedsRatio)
     local sourceUnits = aiBrain:GetListOfUnits(sourceCategory, false) or {}
     local total = table.getn(sourceUnits)
     local cap = math.max(1, math.floor(total * 0.20))
@@ -526,8 +532,13 @@ function OWPlusEnergyStorageAbsoluteGate(aiBrain, sourceCategory, minStoredEnerg
             result = true
             reason = 'assoluto+ratio ok'
         elseif total >= cap and EBCMod.GreaterThanEconTrend(aiBrain, 0.0, 0.0) then
-            result = true
-            reason = 'force (trend ok)'
+            if forceNeedsRatio and not ratioOk and not OWPlusFactoryTargetsMod.OWPlusStorageForceRatioDisabled then
+                -- Sess.108: il 'force' dei magazzini richiede anche la ratio (il motivo finisce nel LOG throttled qui sotto)
+                reason = 'force negato (magazzino energia: ratio < ' .. tostring(eRatio) .. ', Sess.108)'
+            else
+                result = true
+                reason = 'force (trend ok)'
+            end
         else
             reason = 'assoluto o ratio insufficiente, force bloccato'
         end
