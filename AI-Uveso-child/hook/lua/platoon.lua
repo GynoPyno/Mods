@@ -483,6 +483,22 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
         if table.getn(MassExtractorUnitList) < forceThreshold then
             return false
         end
+        -- Sess.108 (energia; log 28254609: energia a 0% per 22 min con T4 da 0 a 71, e oltre i 22 min il 68-88% della richiesta in
+        -- eccesso e' mantenimento dei T4 gia' costruiti): il 'force' qui sotto non frenava mai. Freno a margine: niente NUOVO
+        -- upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore (T3 54/s, T4 750/s) E il
+        -- magazzino energia e' sotto OWPlusExtractorEnergyBrakeStock (con il magazzino pieno l'energia c'e'). Gli upgrade gia'
+        -- avviati proseguono. Rollback: OWPlusFactoryTargets.OWPlusExtractorEnergyBrakeDisabled = true.
+        if not OWPlusFactoryTargetsMod.OWPlusExtractorEnergyBrakeDisabled then
+            local brakeStock = aiBrain:GetEconomyStoredRatio('ENERGY')
+            local brakeMargin = (aiBrain:GetEconomyIncome('ENERGY') - aiBrain:GetEconomyRequested('ENERGY')) * 10
+            local brakeUpkeep = (techLevel == 'TECH3') and (OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT4 or 750) or (OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT3 or 54)
+            if brakeMargin < brakeUpkeep and brakeStock < (OWPlusFactoryTargetsMod.OWPlusExtractorEnergyBrakeStock or 0.50) then
+                if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'ExtractorEnergyBrake_' .. tostring(techLevel), 15) then
+                    LOG('[OWPlus] OWPlusExtractorUpgrade(' .. tostring(techLevel) .. '): freno energia, nessun nuovo upgrade (margine=' .. tostring(math.floor(brakeMargin)) .. '/s < mantenimento nuovo=' .. tostring(brakeUpkeep) .. '/s, magazzino energia=' .. tostring(math.floor(brakeStock * 100)) .. '%, candidati=' .. tostring(table.getn(MassExtractorUnitList)) .. ', in upgrade=' .. tostring(UpgradingBuilding) .. ')')
+                end
+                return false
+            end
+        end
         -- Even if we don't have the Eco for it; If we have more then forceThreshold Extractors, then upgrade at least one of them.
         -- Sess.95 (octies): riattivato su richiesta esplicita utente
         LOG('[OWPlus-DBG] OWPlusExtractorUpgrade(' .. tostring(techLevel) .. '): force senza eco sufficiente (candidati=' .. tostring(table.getn(MassExtractorUnitList)) .. ', soglia=' .. tostring(forceThreshold) .. ')')
