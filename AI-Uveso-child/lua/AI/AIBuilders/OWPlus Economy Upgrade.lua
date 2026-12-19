@@ -115,7 +115,7 @@ BuilderGroup {
             -- l'economia scalata del test (storage a 2+ milioni) -- ENTRAMBI i
             -- vincoli richiesti insieme (assoluto E ratio 0.80), non uno o l'altro.
             -- Sess.108: il 5° parametro 'true' (forceNeedsRatio) fa richiedere la ratio anche al ramo 'force' del gate (che era
-            -- sempre vero e a 6-9,5 min avviava un magazzino da 20.000-90.000 energia con reddito di 390-900/s).
+            -- sempre vero e a 6-9,5 min avviava un magazzino da 15.000-67.500 energia con reddito di 390-900/s).
             { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH1, 40000, 0.80, 'Energy Storage Upgrade T2', true } },
             { OWPlusLogCond, 'OWPlusDebugUpgradeProgress', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH1, categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 'Energy Storage T1->T2' } },
         },
@@ -130,7 +130,9 @@ BuilderGroup {
         FormRadius = 10000,
         BuilderConditions = {
             -- Sess.95 (sexies): stessi due vincoli (40000 assoluto + 0.80 ratio) del builder T2 sopra
-            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 40000, 0.80, 'Energy Storage Upgrade T3', true } },
+            -- Sess.109: 5° parametro 'off' (non piu' true come il T2): per il T3 il ramo 'force' del gate e' escluso, parte solo con
+            -- assoluto + ratio (con il 'force' e la ratio il T3 partiva a 8,4-8,7 min con 16.000-19.100 di scorta su un costo di 67.500).
+            { OWPlusLogCond, 'OWPlusEnergyStorageAbsoluteGate', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, 40000, 0.80, 'Energy Storage Upgrade T3', 'off' } },
             { OWPlusLogCond, 'OWPlusDebugUpgradeProgress', { categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH2, categories.STRUCTURE * categories.ENERGYSTORAGE * categories.TECH3, 'Energy Storage T2->T3' } },
         },
         BuilderType = 'Any',

@@ -102,11 +102,19 @@ OWPlusOutpostCap = 12
 OWPlusOutpostCapDisabled = false
 
 -- Sess.108 (energia, log 28254609/28254930/28258307 del 12-13/12, decisioni dell'utente 13/12; Conoscenze_AI_54 §54.70):
--- (1) Magazzini energia T2/T3 Jaggeds: a 6-9,5 min in tutte e tre le partite un magazzino da 20.000-90.000 energia partiva con
+-- (1) Magazzini energia T2/T3 Jaggeds: a 6-9,5 min in tutte e tre le partite un magazzino da 15.000-67.500 energia partiva con
 --     reddito di 390-900/s e lasciava l'energia a 0% per 1,5-3 min. Il ramo 'force' di OWPlusEnergyStorageAbsoluteGate era sempre vero
 --     (cap = max(1, 20% di total) non supera mai total), quindi il gate "assoluto 40000 + ratio 80%" non filtrava niente.
 --     OWPlusStorageForceRatioDisabled: true = rollback, il 'force' dei magazzini passa senza ratio (come prima). Vale solo per i
 --     builder 'Energy Storage Upgrade T2/T3' (5° parametro true in OWPlus Economy Upgrade.lua), NON per il generatore T4.
+--     Sess.109 (log 28260758/28260934 del 13/12, decisione dell'utente): il 'force' con ratio non basta con un magazzino pieno ma
+--     piccolo (T3 a 8,4-8,7 min con 16.000-19.100 di scorta su un costo di 67.500; energia sotto il 10% per 0,9 e 2,1 min fra 4 e
+--     15 min). Il builder 'Energy Storage Upgrade T3' passa 'off' come 5° parametro: niente 'force', solo assoluto 40000 + ratio
+--     (stima grezza dai log: senza il T3 la capacita' arriva a 40.000 solo a 10,9-11,4 min, quindi il T3 parte ~3 min dopo, a ~11-12 min
+--     invece che a 8,4-8,7; il +30.000 di capacita' del T3 arriva di conseguenza piu' tardi). Costi reali dall'override di
+--     JaggedsInfrastructurePack-child: T2 15.000 (capacita' 15.000), T3 67.500 (capacita' 45.000). Il T2 tiene il 'force' con ratio
+--     (fa crescere la capacita' iniziale 4.100).
+--     OWPlusStorageT3ForceOffDisabled: true = rollback, il T3 torna al 'force' con ratio (Sess.108).
 -- (2) Upgrade degli estrattori (OWPlusExtractorUpgrade, hook/lua/platoon.lua): il ramo "force senza eco sufficiente" non frenava mai
 --     (28254609: energia a 0% per 22 min, T4 da 0 a 71; oltre i 22 min il 68-88% della richiesta in eccesso e' mantenimento dei T4
 --     gia' costruiti). Freno: niente nuovo upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore
@@ -114,6 +122,7 @@ OWPlusOutpostCapDisabled = false
 --     OWPlusExtractorEnergyBrakeDisabled: true = rollback, nessun freno (come prima).
 --     Mantenimento (blueprint): ueb1302 T3 = 54/s, ueb1402 T4 Jaggeds = 750/s.
 OWPlusStorageForceRatioDisabled = false
+OWPlusStorageT3ForceOffDisabled = false
 OWPlusExtractorEnergyBrakeDisabled = false
 OWPlusExtractorEnergyBrakeStock = 0.50
 OWPlusExtractorUpkeepT3 = 54
@@ -159,7 +168,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T3/T4=' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T3/T4=' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

@@ -509,10 +509,13 @@ end
 -- (percentuale piena, come richiesto originariamente) devono essere veri.
 -- Sess.108 (energia, log 28254609/28254930/28258307; Conoscenze_AI_54 §54.70): il ramo 'force' di questa funzione era SEMPRE
 -- vero (cap = max(1, 20% di total) non supera mai total, quindi 'total >= cap' non e' mai falso con 1+ unita'): il gate
--- "assoluto 40000 + ratio 0.80" non filtrava niente e a 6-9,5 min un magazzino T2/T3 da 20.000-90.000 energia partiva con
+-- "assoluto 40000 + ratio 0.80" non filtrava niente e a 6-9,5 min un magazzino T2/T3 da 15.000-67.500 energia partiva con
 -- reddito di 390-900/s (energia a 0% per 1,5-3 min). Sesto parametro forceNeedsRatio: se true (solo i builder
 -- 'Energy Storage Upgrade T2/T3') il 'force' passa solo con la ratio ok; il generatore T4 (platoon.lua) non lo passa e resta
 -- com'era. Rollback: OWPlusFactoryTargets.OWPlusStorageForceRatioDisabled = true.
+-- Sess.109 (log 28260758/28260934: il 'force' con ratio lascia partire un magazzino PIENO ma PICCOLO, es. T3 con 16.000-19.100 di
+-- scorta su un costo di 67.500): forceNeedsRatio == 'off' (solo 'Energy Storage Upgrade T3') toglie del tutto il 'force', restano
+-- solo assoluto + ratio. forceNeedsRatio == true (T2) tiene il 'force' con ratio. Rollback del solo T3: OWPlusStorageT3ForceOffDisabled.
 function OWPlusEnergyStorageAbsoluteGate(aiBrain, sourceCategory, minStoredEnergy, eRatio, label, forceNeedsRatio)
     local sourceUnits = aiBrain:GetListOfUnits(sourceCategory, false) or {}
     local total = table.getn(sourceUnits)
@@ -532,7 +535,10 @@ function OWPlusEnergyStorageAbsoluteGate(aiBrain, sourceCategory, minStoredEnerg
             result = true
             reason = 'assoluto+ratio ok'
         elseif total >= cap and EBCMod.GreaterThanEconTrend(aiBrain, 0.0, 0.0) then
-            if forceNeedsRatio and not ratioOk and not OWPlusFactoryTargetsMod.OWPlusStorageForceRatioDisabled then
+            if forceNeedsRatio == 'off' and not OWPlusFactoryTargetsMod.OWPlusStorageT3ForceOffDisabled then
+                -- Sess.109: nessun 'force' per questo magazzino (T3): parte solo con assoluto + ratio (il motivo finisce nel LOG throttled)
+                reason = 'force escluso (magazzino T3: solo assoluto+ratio, Sess.109)'
+            elseif forceNeedsRatio and not ratioOk and not OWPlusFactoryTargetsMod.OWPlusStorageForceRatioDisabled then
                 -- Sess.108: il 'force' dei magazzini richiede anche la ratio (il motivo finisce nel LOG throttled qui sotto)
                 reason = 'force negato (magazzino energia: ratio < ' .. tostring(eRatio) .. ', Sess.108)'
             else
