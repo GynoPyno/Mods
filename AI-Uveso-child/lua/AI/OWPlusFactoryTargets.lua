@@ -131,6 +131,16 @@ OWPlusExtractorUpkeepT2 = 9
 OWPlusExtractorUpkeepT3 = 54
 OWPlusExtractorUpkeepT4 = 750
 
+-- Sess.110 (E2-1, trasporti): ogni claim di avamposto usa a turno M1 (OWPlusTransportUnit, navetta nostra) e M3 (FAF
+-- Transportutilities.SendPlatoonWithTransports) per confrontarli nella stessa partita; una riga '[OWPlus-TRASPORTO]' per tentativo e un
+-- riepilogo ogni 10 (OWPlusTransportUtils.lua, OWPlusClaimTransport). M3 crea e usa il TransportPool di FAF: i builder che contano i
+-- trasporti con PoolLessAtLocation (solo ArmyPool) li vedono come zero e la flotta puo' crescere fino ai tetti totali (12 la nostra scorta,
+-- 10 Uveso), i trasporti sotto il 30% di vita vengono eliminati al rientro (TransportReturnToBase) e rientrano alla base attiva piu' vicina
+-- (FindClosestBuilderManagerPosition conta anche gli OUT#), non per forza a MAIN, dove M1 cerca (raggio 200): da dichiarare nei risultati.
+-- Lo sweep automatico di FAF (CheckTransportPool) resta spento con una sentinella in aiBrain.CheckTransportPoolThread.
+-- OWPlusTransportTrialDisabled: true = rollback, tutti i claim usano solo M1 (come prima; le righe di log restano).
+OWPlusTransportTrialDisabled = false
+
 -- Un solo punto di decisione per il tetto: lo usano la condizione del builder (OWPlusHasUnclaimedOutpost, OWPlusLogConditions.lua) e il
 -- piano (OWPlusDispersedBuildAI, hook/lua/platoon.lua), che e' l'autorita': le condizioni girano in un thread con cache e piu' plotoni
 -- possono partire insieme. Ritorna (raggiunto, conteggio).
@@ -171,7 +181,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

@@ -1554,7 +1554,9 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
             local usedTransport = false
             if mainPos then
                 LOG('[OWPlus] Outpost: tentativo trasporto (logistica propria) verso ' .. targetLocType)
-                usedTransport = OWPlusTransportUtils.OWPlusTransportUnit(aiBrain, eng, mainPos, targetPos)
+                -- Sess.110 (E2-1): M1 o M3 a turno, vedi OWPlusClaimTransport (OWPlusTransportUtils.lua). Rollback:
+                -- OWPlusFactoryTargets.OWPlusTransportTrialDisabled = true (solo M1).
+                usedTransport = OWPlusTransportUtils.OWPlusClaimTransport(aiBrain, self, eng, mainPos, targetPos, targetLocType)
             end
             if not aiBrain:PlatoonExists(self) or eng.Dead then
                 eng.OWPlusOutpostBusy = nil
