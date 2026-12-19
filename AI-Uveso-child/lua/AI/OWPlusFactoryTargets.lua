@@ -120,11 +120,14 @@ OWPlusOutpostCapDisabled = false
 --     gia' costruiti). Freno: niente nuovo upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore
 --     E il magazzino energia e' sotto OWPlusExtractorEnergyBrakeStock. Gli upgrade gia' avviati proseguono.
 --     OWPlusExtractorEnergyBrakeDisabled: true = rollback, nessun freno (come prima).
---     Mantenimento (blueprint): ueb1302 T3 = 54/s, ueb1402 T4 Jaggeds = 750/s.
+--     Mantenimento del NUOVO estrattore per livello di partenza (blueprint): TECH1->T2 ueb1202 = 9/s, TECH2->T3 ueb1302 = 54/s,
+--     TECH3->T4 ueb1402 Jaggeds = 750/s. La funzione serve tutti e tre i salti (Sess.109: fino a prima TECH1 usava 54; il freno
+--     di stanotte scattava quasi solo sui T1->T2, nessuna volta sui T3->T4).
 OWPlusStorageForceRatioDisabled = false
 OWPlusStorageT3ForceOffDisabled = false
 OWPlusExtractorEnergyBrakeDisabled = false
 OWPlusExtractorEnergyBrakeStock = 0.50
+OWPlusExtractorUpkeepT2 = 9
 OWPlusExtractorUpkeepT3 = 54
 OWPlusExtractorUpkeepT4 = 750
 
@@ -168,7 +171,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T3/T4=' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

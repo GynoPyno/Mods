@@ -485,13 +485,21 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
         end
         -- Sess.108 (energia; log 28254609: energia a 0% per 22 min con T4 da 0 a 71, e oltre i 22 min il 68-88% della richiesta in
         -- eccesso e' mantenimento dei T4 gia' costruiti): il 'force' qui sotto non frenava mai. Freno a margine: niente NUOVO
-        -- upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore (T3 54/s, T4 750/s) E il
+        -- upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore (TECH1->T2 9/s, TECH2->T3 54/s,
+        -- TECH3->T4 750/s: questa funzione serve tutti e tre i salti; fino alla Sess.108 TECH1 usava per errore 54) E il
         -- magazzino energia e' sotto OWPlusExtractorEnergyBrakeStock (con il magazzino pieno l'energia c'e'). Gli upgrade gia'
         -- avviati proseguono. Rollback: OWPlusFactoryTargets.OWPlusExtractorEnergyBrakeDisabled = true.
         if not OWPlusFactoryTargetsMod.OWPlusExtractorEnergyBrakeDisabled then
             local brakeStock = aiBrain:GetEconomyStoredRatio('ENERGY')
             local brakeMargin = (aiBrain:GetEconomyIncome('ENERGY') - aiBrain:GetEconomyRequested('ENERGY')) * 10
-            local brakeUpkeep = (techLevel == 'TECH3') and (OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT4 or 750) or (OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT3 or 54)
+            local brakeUpkeep
+            if techLevel == 'TECH3' then
+                brakeUpkeep = OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT4 or 750
+            elseif techLevel == 'TECH2' then
+                brakeUpkeep = OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT3 or 54
+            else
+                brakeUpkeep = OWPlusFactoryTargetsMod.OWPlusExtractorUpkeepT2 or 9
+            end
             if brakeMargin < brakeUpkeep and brakeStock < (OWPlusFactoryTargetsMod.OWPlusExtractorEnergyBrakeStock or 0.50) then
                 if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'ExtractorEnergyBrake_' .. tostring(techLevel), 15) then
                     LOG('[OWPlus] OWPlusExtractorUpgrade(' .. tostring(techLevel) .. '): freno energia, nessun nuovo upgrade (margine=' .. tostring(math.floor(brakeMargin)) .. '/s < mantenimento nuovo=' .. tostring(brakeUpkeep) .. '/s, magazzino energia=' .. tostring(math.floor(brakeStock * 100)) .. '%, candidati=' .. tostring(table.getn(MassExtractorUnitList)) .. ', in upgrade=' .. tostring(UpgradingBuilding) .. ')')
