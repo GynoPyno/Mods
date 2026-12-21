@@ -139,7 +139,10 @@ OWPlusExtractorUpkeepT4 = 750
 -- (FindClosestBuilderManagerPosition conta anche gli OUT#), non per forza a MAIN, dove M1 cerca (raggio 200): da dichiarare nei risultati.
 -- Lo sweep automatico di FAF (CheckTransportPool) resta spento con una sentinella in aiBrain.CheckTransportPoolThread.
 -- OWPlusTransportTrialDisabled: true = rollback, tutti i claim usano solo M1 (come prima; le righe di log restano).
-OWPlusTransportTrialDisabled = false
+-- Sess.111: ACCESO (true) dopo il primo OWTEST. M3 non ha trasportato nessuno (11 tentativi su 11 chiusi in 2 s con 'true'): con l'hook di
+-- Uveso su GetMostRestrictiveLayer l'ingegnere (AmphibiousFloating) prende il layer 'Hover', M3 salta il blocco 'Land'/'Amphibious'
+-- (Transportutilities.lua:945) e ritorna PlatoonExists (riga 1257). Tornare a false solo dopo la correzione del layer (piano E2-1b).
+OWPlusTransportTrialDisabled = true
 
 -- Un solo punto di decisione per il tetto: lo usano la condizione del builder (OWPlusHasUnclaimedOutpost, OWPlusLogConditions.lua) e il
 -- piano (OWPlusDispersedBuildAI, hook/lua/platoon.lua), che e' l'autorita': le condizioni girano in un thread con cache e piu' plotoni
