@@ -317,10 +317,18 @@ local function OWPlusOutpostAttackWatcher(aiBrain, outpostKey)
                         aiBrain.OWPlusOutpostAttackPool[outpostKey] = nil
                         local flew = false
                         if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
-                            flew = OWPlusAssaultTransportMod.OWPlusAssaultTryLaunch(aiBrain, outpostKey, pos, heldUnits,
+                            -- Sess.111 (E2-3b): un errore dentro TryLaunch ucciderebbe questo watcher (e con lui tutti i lanci dell'avamposto). TryLaunch non cede
+                            -- (la navetta gira in un fork separato), quindi il pcall e' sicuro nel Lua 5.0 di FAF: su errore si lancia a piedi, con una riga di log.
+                            local okLaunch, launchRes = pcall(OWPlusAssaultTransportMod.OWPlusAssaultTryLaunch, aiBrain, outpostKey, pos, heldUnits,
                                 function(units, how)
                                     OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, how)
                                 end)
+                            if okLaunch then
+                                flew = (launchRes == true)
+                            else
+                                LOG('[OWPlus-ASSALTO] ' .. tostring(aiBrain.Nickname) .. ' ' .. tostring(outpostKey) .. ': ERRORE in OWPlusAssaultTryLaunch ('
+                                    .. tostring(launchRes) .. '), lancio a piedi')
+                            end
                         end
                         if not flew then
                             OWPlusOutpostLaunchAttack(aiBrain, outpostKey, heldUnits, threshold, nil)
