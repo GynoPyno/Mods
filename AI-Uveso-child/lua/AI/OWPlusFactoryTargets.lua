@@ -144,6 +144,24 @@ OWPlusExtractorUpkeepT4 = 750
 -- (Transportutilities.lua:945) e ritorna PlatoonExists (riga 1257). Tornare a false solo dopo la correzione del layer (piano E2-1b).
 OWPlusTransportTrialDisabled = true
 
+-- Sess.111 (E2-3, navetta d'assalto): un plotone d'attacco di avamposto puo' salire sui trasporti (M1 esteso, OWPlusAssaultTransport.lua),
+-- atterrare vicino al bersaglio in un punto con poca contraerea e proseguire a piedi. Vola quando l'avamposto non ha un percorso via terra
+-- (verdetto E1 'None'/'Amphibious') oppure per quota tattica (un solo assalto in volo per armata, capacita' di trasporto pronta). Qualunque
+-- fallimento ricade sul lancio a piedi di prima. I trasporti d'assalto li costruisce la fabbrica aerea dell'avamposto (gruppo
+-- 'OWPlus Outpost Assault Transport') e restano marcati col suo avamposto.
+-- OWPlusAssaultTransportDisabled: true = rollback, tutto a piedi come prima (builder dei trasporti d'assalto inerti, nessun marchio).
+-- OWPlusAssaultTacticalPercent: probabilita' (1-100) che un lancio con percorso via terra voli, se ci sono i requisiti.
+-- OWPlusAssaultForceNoPath: true = SOLO PER PROVA, ogni lancio e' trattato come "senza percorso" (su total_open_war il caso obbligatorio non scatta mai).
+-- OWPLUS_ASSAULT_DIAG_ENABLED: true = righe di diagnostica per fase ('[OWPlus-ASSALTO]'); a false a indagine chiusa (mai cancellare).
+-- Sess.111: SPENTA (true) dopo i due OWTEST del 21/12. La meccanica funziona (carico, volo, sbarco, rientro, consegna del plotone), ma i voli senza scorta e
+-- senza controllo della contraerea lungo la rotta muoiono: partita A (volo forzato) 3 navette riuscite su 15, 87 unita' morte su 98 caricate, 28 trasporti persi
+-- su 37 prodotti; partita B (quota tattica 50%) 0 riuscite su 6, 48 unita' e 13 trasporti persi. Riaccendere (false) solo dopo il controllo della minaccia
+-- lungo la rotta o la scorta aerea. Con true: nessun marchio, nessun builder d'assalto attivo, lancio a piedi come prima.
+OWPlusAssaultTransportDisabled = true
+OWPlusAssaultTacticalPercent = 50
+OWPlusAssaultForceNoPath = false
+OWPLUS_ASSAULT_DIAG_ENABLED = true
+
 -- Un solo punto di decisione per il tetto: lo usano la condizione del builder (OWPlusHasUnclaimedOutpost, OWPlusLogConditions.lua) e il
 -- piano (OWPlusDispersedBuildAI, hook/lua/platoon.lua), che e' l'autorita': le condizioni girano in un thread con cache e piu' plotoni
 -- possono partire insieme. Ritorna (raggiunto, conteggio).
@@ -184,7 +202,7 @@ OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')' .. ' navetta assalto=' .. tostring(not OWPlusAssaultTransportDisabled) .. ' (OWPlusAssaultTransportDisabled=' .. tostring(OWPlusAssaultTransportDisabled) .. ', quota tattica=' .. tostring(OWPlusAssaultTacticalPercent) .. '%, forza-senza-percorso=' .. tostring(OWPlusAssaultForceNoPath) .. ', diag=' .. tostring(OWPLUS_ASSAULT_DIAG_ENABLED) .. ')')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

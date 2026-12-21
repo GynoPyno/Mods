@@ -29,6 +29,17 @@ FactoryBuilderManager = Class(prevClass) {
     -- duplicata, stesso pattern degli altri override sotto: guardia, poi sempre
     -- prevClass.FactoryFinishBuilding(...) come ultima riga.
     FactoryFinishBuilding = function(self, factory, finishedUnit)
+        -- Sess.111 (E2-3, navetta d'assalto): un trasporto aereo prodotto dalla fabbrica di un avamposto resta marcato col suo avamposto
+        -- (OWPlusAssaultOwner = LocationType): i claim non lo prendono (OWPlusFindIdleTransport lo salta) e il watcher d'attacco lo mette in un
+        -- plotone senza AI (OWPlusAssaultPoolNewTransports). Il gunship uea0203 e' in TRANSPORTFOCUS ma non e' un trasporto vero (M3 lo conta 0/1/1).
+        if self.LocationType and self.Brain and self.Brain.OWPlusOutpostLocationTypes
+            and self.Brain.OWPlusOutpostLocationTypes[self.LocationType]
+            and not OWPlusFactoryTargets.OWPlusAssaultTransportDisabled
+            and EntityCategoryContains(categories.MOBILE * categories.AIR * categories.TRANSPORTFOCUS - categories.uea0203, finishedUnit) then
+            finishedUnit.OWPlusAssaultOwner = self.LocationType
+            LOG('[OWPlus-ASSALTO] FactoryFinishBuilding(' .. tostring(self.LocationType) .. '): OK, trasporto d\'assalto ('
+                .. tostring(finishedUnit.UnitId) .. ') marcato col suo avamposto')
+        end
         if self.LocationType and self.Brain and self.Brain.OWPlusOutpostLocationTypes
             and self.Brain.OWPlusOutpostLocationTypes[self.LocationType]
             and EntityCategoryContains(categories.MOBILE * categories.ENGINEER

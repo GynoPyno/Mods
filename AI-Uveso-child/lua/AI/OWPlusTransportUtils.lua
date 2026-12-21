@@ -20,6 +20,7 @@ local ARRIVAL_DIST = 15
 -- Sess.110 (E2-1, confronto M1 / M3 sui claim degli avamposti): costanti della prova.
 local TRANSPORT_CAT = categories.MOBILE * categories.AIR * categories.TRANSPORTFOCUS
 local M1_STALE = 300          -- s: un marchio di viaggio M1 piu' vecchio di cosi' appartiene a un viaggio morto
+local ASSAULT_TRIP_STALE = 600 -- s: idem per il marchio di viaggio della navetta d'assalto (se il thread di rientro muore il marchio non si toglie piu')
 local M3_TIMEOUT = 240        -- s: attesa massima del thread di M3 (M1 al massimo 60+120+40 = 220)
 local M3_NEAR = 30            -- ingegnere entro 30 dalla destinazione = 'ok'; oltre = 'ok-lontano' (sbarco su un punto sicuro)
 local M3_FAR_MAX = 200       -- oltre questa distanza = 'non-arrivato' (M3 sbarca al massimo a 164; piu' lontano e' un ingegnere staccato a forza)
@@ -27,7 +28,14 @@ local SUMMARY_EVERY = 10      -- una riga riassuntiva ogni 10 tentativi per arma
 local TAG = '[OWPlus-TRASPORTO] '
 
 -- Un trasporto e' libero se non e' morto e non sta facendo niente (stesso test usato da OWPlusClaimDiag.lua, copiato li').
-local function OWPlusTransportStateFree(t)
+-- Sess.111 (E2-3): il marchio OWPlusAssaultTrip (ora di partenza di una navetta d'assalto) vale finche' non e' piu' vecchio di ASSAULT_TRIP_STALE:
+-- la navetta e il claim M1 lo usano per escludersi a vicenda. Esportata, come OWPlusTransportStateFree e OWPlusIsWater.
+function OWPlusAssaultTripActive(t)
+    return t.OWPlusAssaultTrip ~= nil and (GetGameTimeSeconds() - t.OWPlusAssaultTrip) < ASSAULT_TRIP_STALE
+end
+
+-- Sess.111 (E2-3): esportata (non piu' local), la usa anche OWPlusAssaultTransport.lua.
+function OWPlusTransportStateFree(t)
     return not t.Dead
         and not t:IsUnitState('Moving')
         and not t:IsUnitState('Attached')
@@ -42,10 +50,13 @@ end
 -- gia' impegnato in un movimento/carico/scarico/traghetto proprio.
 -- Sess.110: salta i trasporti presi da M3 (InUse/Assigning di FAF); quelli marcati da un viaggio M1 restano
 -- selezionabili come prima (nessuna prenotazione tra due claim M1: e' una leva di E2-2, non di questa prova).
+-- Sess.111 (E2-3): salta anche i trasporti d'assalto (OWPlusAssaultOwner = costruiti dalla fabbrica di un avamposto, OWPlusAssaultTrip =
+-- in viaggio con un plotone): la prenotazione vale nei due sensi, la navetta d'assalto salta a sua volta i marchi dei claim.
 local function OWPlusFindIdleTransport(aiBrain, nearPos, radius)
     local candidates = aiBrain:GetUnitsAroundPoint(categories.MOBILE * categories.AIR * categories.TRANSPORTFOCUS, nearPos, radius or 200, 'Ally') or {}
     for _, t in candidates do
-        if OWPlusTransportStateFree(t) and not t.Assigning and (not t.InUse or t.OWPlusM1Trip) then
+        if OWPlusTransportStateFree(t) and not t.Assigning and (not t.InUse or t.OWPlusM1Trip)
+            and not t.OWPlusAssaultOwner and not OWPlusAssaultTripActive(t) then
             return t
         end
     end
@@ -168,7 +179,8 @@ local function OWPlusGetM3()
     return M3Module
 end
 
-local function OWPlusIsWater(pos)
+-- Sess.111 (E2-3): esportata (non piu' local), la usa anche OWPlusAssaultTransport.lua.
+function OWPlusIsWater(pos)
     return GetTerrainHeight(pos[1], pos[3]) < GetSurfaceHeight(pos[1], pos[3]) - 1
 end
 

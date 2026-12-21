@@ -29,6 +29,8 @@ local AIBuildStructures = import('/lua/ai/aibuildstructures.lua')
 -- quindi nessun rischio di load-order come per aiarchetype-managerloader.lua —
 -- sicuro da importare qui a livello di file.
 local OWPlusTransportUtils = import('/mods/AI-Uveso-child/lua/AI/OWPlusTransportUtils.lua')
+-- Sess.111 (E2-3): navetta d'assalto del plotone d'attacco degli avamposti (OWPlusAssaultTransport.lua).
+local OWPlusAssaultTransportMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusAssaultTransport.lua')
 -- Fase C (B16): stesso motivo di OWPlusTransportUtils sopra — modulo nostro, puro
 -- (nessuna dipendenza esterna a livello di file), sicuro da importare qui.
 local OWPlusOutpostDefensePool = import('/mods/AI-Uveso-child/lua/AI/OWPlusOutpostDefensePool.lua')
@@ -214,6 +216,51 @@ local function OWPlusOutpostAttackThreshold(elapsedSeconds)
     return 10 + math.floor(2 * math.log(1 + elapsedSeconds / 300))
 end
 
+-- Sess.111 (E2-3): i dati del plotone d'attacco e il lancio (plotone nuovo + HeroFightPlatoon) sono funzioni a se', usate dal lancio a piedi di sempre
+-- e dalla navetta d'assalto dopo lo sbarco (OWPlusAssaultTransport.lua, tramite la funzione che il watcher le passa). Un solo punto per i dati del
+-- plotone: moveToCategories (nil = quelle di prima) e' l'aggancio per i tipi di obiettivo della fase successiva (fianco, retrovie).
+local function OWPlusOutpostAttackPlatoonData(moveToCategories)
+    -- Sess.100 parte 12 (fix bug): il plotone nasce a mano, non da un Builder,
+    -- quindi PlatoonData restava VUOTO -> HeroFightPlatoon senza MoveToCategories
+    -- (nessun bersaglio cercabile, plotone fermo) e SearchRadius di default 100.
+    -- Stessi dati dei plotoni batch terra di MAIN (OWPlus Formers.lua,
+    -- OWPlusLandBatchData). Sess.100 parte 14 (decisione utente): anche la marcia in
+    -- formazione con rilascio/riformazione (OWPlusFormationMarch) -- le "strisce" del test
+    -- multiplayer 2026-10-03 erano questi plotoni (212 lanci da 10-17 unita' sciolte).
+    local _, _, OWPlusEnemyZone = import('/mods/AI-Uveso/lua/AI/AITargetManager.lua').GetDangerZoneRadii()
+    local data = {
+        OWPlusFormationMarch = true,
+        SearchRadius = OWPlusEnemyZone,
+        DirectMoveEnemyBase = true,
+        GetTargetsFromBase = false,
+        AggressiveMove = true,
+        AttackEnemyStrength = 1000000,
+        TargetSearchCategory = categories.ALLUNITS - categories.AIR,
+        MoveToCategories = moveToCategories or {
+            categories.STRUCTURE * categories.MASSEXTRACTION,
+            categories.STRUCTURE * categories.ENERGYPRODUCTION,
+            categories.FACTORY,
+            categories.STRUCTURE * categories.DEFENSE,
+            categories.ALLUNITS - categories.AIR,
+        },
+    }
+    return data, OWPlusEnemyZone
+end
+
+-- 'how' (nil = lancio a piedi di sempre) si aggiunge in coda alla riga di log: '[dopo sbarco ...]' o '[a piedi dopo ...]'.
+local function OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, how)
+    local attackPlat = aiBrain:MakePlatoon('', '')
+    local data, OWPlusEnemyZone = OWPlusOutpostAttackPlatoonData(nil)
+    attackPlat.PlatoonData = data
+    attackPlat.BuilderName = 'OWPlus Outpost Attack ' .. outpostKey
+    aiBrain:AssignUnitsToPlatoon(attackPlat, units, 'Attack', 'GrowthFormation')
+    attackPlat:StopAI()
+    attackPlat:ForkAIThread(attackPlat.HeroFightPlatoon)
+    LOG('[OWPlus] Outpost (' .. outpostKey .. '): OK, plotone d\'attacco lanciato ('
+        .. table.getn(units) .. ' unita\', soglia=' .. threshold .. ', Fase D3, MoveToCategories impostate, marcia in formazione, SearchRadius='
+        .. tostring(OWPlusEnemyZone) .. ')' .. (how and (' [' .. how .. ']') or ''))
+end
+
 local function OWPlusOutpostAttackWatcher(aiBrain, outpostKey)
     ForkThread(function()
         local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
@@ -242,6 +289,11 @@ local function OWPlusOutpostAttackWatcher(aiBrain, outpostKey)
                     end
                 end
 
+                -- Sess.111 (E2-3): i trasporti prodotti dalla fabbrica di questo avamposto escono da ArmyPool (stesso pattern di D3).
+                if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
+                    OWPlusAssaultTransportMod.OWPlusAssaultPoolNewTransports(aiBrain, outpostKey)
+                end
+
                 -- Soglia di lancio: conta le unita' vive nel pool protetto,
                 -- confronta con la soglia dinamica, forma ed invia se raggiunta.
                 local holdPlat = aiBrain.OWPlusOutpostAttackPool and aiBrain.OWPlusOutpostAttackPool[outpostKey]
@@ -255,41 +307,28 @@ local function OWPlusOutpostAttackWatcher(aiBrain, outpostKey)
                     local founded = aiBrain.OWPlusOutpostFoundedAt and aiBrain.OWPlusOutpostFoundedAt[outpostKey]
                     local elapsed = founded and (GetGameTimeSeconds() - founded) or 0
                     local threshold = OWPlusOutpostAttackThreshold(elapsed)
+                    -- Sess.111 (E2-3): unita' in attesa e soglia corrente per OWPlusAssaultFleetNeeded (builder dei trasporti d'assalto).
+                    aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
+                    aiBrain.OWPlusOutpostHeld[outpostKey] = { held = table.getn(heldUnits), threshold = threshold }
                     if table.getn(heldUnits) >= threshold then
-                        local attackPlat = aiBrain:MakePlatoon('', '')
-                        -- Sess.100 parte 12 (fix bug): il plotone nasce a mano, non da un Builder,
-                        -- quindi PlatoonData restava VUOTO -> HeroFightPlatoon senza MoveToCategories
-                        -- (nessun bersaglio cercabile, plotone fermo) e SearchRadius di default 100.
-                        -- Stessi dati dei plotoni batch terra di MAIN (OWPlus Formers.lua,
-                        -- OWPlusLandBatchData). Sess.100 parte 14 (decisione utente): anche la marcia in
-                        -- formazione con rilascio/riformazione (OWPlusFormationMarch) -- le "strisce" del test
-                        -- multiplayer 2026-10-03 erano questi plotoni (212 lanci da 10-17 unita' sciolte).
-                        local _, _, OWPlusEnemyZone = import('/mods/AI-Uveso/lua/AI/AITargetManager.lua').GetDangerZoneRadii()
-                        attackPlat.PlatoonData = {
-                            OWPlusFormationMarch = true,
-                            SearchRadius = OWPlusEnemyZone,
-                            DirectMoveEnemyBase = true,
-                            GetTargetsFromBase = false,
-                            AggressiveMove = true,
-                            AttackEnemyStrength = 1000000,
-                            TargetSearchCategory = categories.ALLUNITS - categories.AIR,
-                            MoveToCategories = {
-                                categories.STRUCTURE * categories.MASSEXTRACTION,
-                                categories.STRUCTURE * categories.ENERGYPRODUCTION,
-                                categories.FACTORY,
-                                categories.STRUCTURE * categories.DEFENSE,
-                                categories.ALLUNITS - categories.AIR,
-                            },
-                        }
-                        attackPlat.BuilderName = 'OWPlus Outpost Attack ' .. outpostKey
-                        aiBrain:AssignUnitsToPlatoon(attackPlat, heldUnits, 'Attack', 'GrowthFormation')
-                        attackPlat:StopAI()
-                        attackPlat:ForkAIThread(attackPlat.HeroFightPlatoon)
+                        -- Sess.111 (E2-3): il pool si svuota prima (le unita' sono gia' in heldUnits): se la navetta lascia a terra qualcuno
+                        -- (RepoolLeftovers) il nuovo pool nasce da li', non viene piu' azzerato. TryLaunch ritorna true se il plotone vola
+                        -- (le unita' passano alla navetta, che chiamera' il lancio dopo lo sbarco); false = lancio a piedi identico a prima.
                         aiBrain.OWPlusOutpostAttackPool[outpostKey] = nil
-                        LOG('[OWPlus] Outpost (' .. outpostKey .. '): OK, plotone d\'attacco lanciato ('
-                            .. table.getn(heldUnits) .. ' unita\', soglia=' .. threshold .. ', Fase D3, MoveToCategories impostate, marcia in formazione, SearchRadius='
-                            .. tostring(OWPlusEnemyZone) .. ')')
+                        local flew = false
+                        if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
+                            flew = OWPlusAssaultTransportMod.OWPlusAssaultTryLaunch(aiBrain, outpostKey, pos, heldUnits,
+                                function(units, how)
+                                    OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, how)
+                                end)
+                        end
+                        if not flew then
+                            OWPlusOutpostLaunchAttack(aiBrain, outpostKey, heldUnits, threshold, nil)
+                        end
                     end
+                else
+                    aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
+                    aiBrain.OWPlusOutpostHeld[outpostKey] = nil
                 end
             end
         end
@@ -1710,6 +1749,8 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
             -- Sess.100 parte 9 (piano fabbriche): produzione AEREA per la fabbrica aerea della ricetta
             -- (disattivata dal flag via PriorityFunction dei suoi builder, vedi OWPlus Outpost Air Production.lua).
             OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, outpostKey, 'OWPlus Outpost Air Production')
+            -- Sess.111 (E2-3): trasporti d'assalto costruiti dalla fabbrica aerea dell'avamposto (OWPlus Outpost Assault Transport.lua).
+            OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, outpostKey, 'OWPlus Outpost Assault Transport')
             LOG('[OWPlus-FACTORY] Outpost: ' .. outpostKey .. ' — agganciato gruppo produzione aria (registrazione anticipata)')
             -- Sess.97: richiesta esplicita utente -- i magazzini massa (a differenza
             -- di quelli energia, gia' coperti da Uveso nativo su ExpansionArea)
@@ -2168,6 +2209,8 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                             OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, realLocType, 'OWPlus Outpost Production')
                             -- Sess.100 parte 9: produzione aerea (vedi sopra, registrazione anticipata).
                             OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, realLocType, 'OWPlus Outpost Air Production')
+                            -- Sess.111 (E2-3): trasporti d'assalto costruiti dalla fabbrica aerea dell'avamposto (OWPlus Outpost Assault Transport.lua).
+                            OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, realLocType, 'OWPlus Outpost Assault Transport')
                             LOG('[OWPlus-FACTORY] Outpost: ' .. tostring(realLocType) .. ' — agganciato gruppo produzione aria (manager reale)')
                             LOG('[OWPlus] Outpost: ' .. targetLocType .. ' — agganciati builder dedicati (Engineer/FactoryUpgrade/DefenseUpgrade/Production) al manager "' .. realLocType .. '"')
 
@@ -3040,6 +3083,8 @@ Platoon = Class(CopyOfOldPlatoonClassOWPlusChild) {
                                 OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, newRealLocType, 'OWPlus Outpost Production')
                                 -- Sess.100 parte 9: produzione aerea (vedi sopra, registrazione anticipata).
                                 OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, newRealLocType, 'OWPlus Outpost Air Production')
+                                -- Sess.111 (E2-3): trasporti d'assalto costruiti dalla fabbrica aerea dell'avamposto (OWPlus Outpost Assault Transport.lua).
+                                OWPlusAddBuilderTable.AddGlobalBuilderGroup(aiBrain, newRealLocType, 'OWPlus Outpost Assault Transport')
                                 LOG('[OWPlus-FACTORY] Outpost: ' .. tostring(newRealLocType) .. ' — agganciato gruppo produzione aria (recupero manager)')
                                 -- Fix sess.77 (septies): stessa rete di sicurezza del ramo
                                 -- "fabbrica orfana" poco sotto — chiamata diretta ed esplicita a
