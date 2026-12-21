@@ -153,11 +153,13 @@ OWPlusTransportTrialDisabled = true
 -- OWPlusAssaultTacticalPercent: probabilita' (1-100) che un lancio con percorso via terra voli, se ci sono i requisiti.
 -- OWPlusAssaultForceNoPath: true = SOLO PER PROVA, ogni lancio e' trattato come "senza percorso" (su total_open_war il caso obbligatorio non scatta mai).
 -- OWPLUS_ASSAULT_DIAG_ENABLED: true = righe di diagnostica per fase ('[OWPlus-ASSALTO]'); a false a indagine chiusa (mai cancellare).
--- Sess.111: SPENTA (true) dopo i due OWTEST del 21/12. La meccanica funziona (carico, volo, sbarco, rientro, consegna del plotone), ma i voli senza scorta e
--- senza controllo della contraerea lungo la rotta muoiono: partita A (volo forzato) 3 navette riuscite su 15, 87 unita' morte su 98 caricate, 28 trasporti persi
--- su 37 prodotti; partita B (quota tattica 50%) 0 riuscite su 6, 48 unita' e 13 trasporti persi. Riaccendere (false) solo dopo il controllo della minaccia
--- lungo la rotta o la scorta aerea. Con true: nessun marchio, nessun builder d'assalto attivo, lancio a piedi come prima.
-OWPlusAssaultTransportDisabled = true
+-- Sess.112: ACCESA (false) per decisione dell'utente (21/12 sera), per la prova dal vivo con gli amici (stesso valore per tutti). La meccanica funziona
+-- (carico, volo, sbarco, rientro, consegna del plotone), ma nei due OWTEST del 21/12, PRIMA della rotta sicura, i voli senza scorta e senza controllo della
+-- contraerea lungo la rotta muoiono: partita A (volo forzato) 3 navette riuscite su 15, 87 unita' morte su 98 caricate, 28 trasporti persi su 37 prodotti;
+-- partita B (quota tattica 50%) 0 riuscite su 6, 48 unita' e 13 trasporti persi. La rotta sicura (E2-3b) e' in questo codice ma non e' mai girata in una
+-- partita vera: la prova dal vivo e' la sua prima volta (righe '[OWPlus-ASSALTO]' nel log). Con true = rollback: nessun marchio, nessun builder d'assalto
+-- attivo, lancio a piedi come prima.
+OWPlusAssaultTransportDisabled = false
 OWPlusAssaultTacticalPercent = 50
 OWPlusAssaultForceNoPath = false
 -- Sess.111 (E2-3b, rotta sicura): prima del volo la minaccia antiaerea si legge LUNGO la rotta con la mappa di calore di Uveso (celle da 28, stessa griglia
