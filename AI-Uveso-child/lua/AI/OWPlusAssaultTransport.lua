@@ -25,6 +25,8 @@ local TRANSPORT_CAT = categories.MOBILE * categories.AIR * categories.TRANSPORTF
 -- Costanti (valori proposti nel piano; da rivedere con i risultati dei test).
 local POLL = 2                      -- s: passo di controllo (come M1)
 local LOAD_TIMEOUT = 60             -- s: attesa massima del carico
+local RELOAD_WAIT = 6               -- s: tempo minimo fra due ordini di carico allo stesso trasporto (ripresa di un carico interrotto)
+local RELOAD_MAX = 15               -- riprese del carico per trasporto
 local UNLOAD_TIMEOUT = 40           -- s: attesa massima dello sbarco
 local UNLOAD_RETRY_TIMEOUT = 20     -- s: secondo comando di sbarco prima di dare le unita' per bloccate
 local RETURN_TIMEOUT = 120          -- s: dopo questo tempo il marchio di viaggio dei trasporti si toglie comunque
@@ -93,6 +95,15 @@ end
 
 local function IsAttached(u)
     return Alive(u) and u:IsUnitState('Attached')
+end
+
+-- Velocita' di volo di un trasporto: Air.MaxAirspeed (T1 10,75, T2 14,5, T3 17,5); Physics.MaxSpeed vale 0,5 su tutti (segnaposto). nil se manca.
+local function SpeedOf(t)
+    local sp = t.Blueprint and t.Blueprint.Air and t.Blueprint.Air.MaxAirspeed
+    if sp and sp > 0 then
+        return sp
+    end
+    return nil
 end
 
 -- Segnale di vita del thread della navetta: la guardia lo legge (HEARTBEAT_TIMEOUT).
@@ -184,13 +195,16 @@ local function PlacedOf(plan)
 end
 
 -- ============================================================================
--- Scelta dei trasporti: prima i marcati con la chiave dell'avamposto, poi trasporti liberi non marcati vicini (lasciandone
--- CLAIM_RESERVE ai claim); se ne aggiunge uno alla volta solo se fa entrare almeno un'altra unita'.
--- Ritorna plan (solo trasporti con almeno un'unita'), placed, total, ownCount, borrowedCount, left.
+-- Scelta dei trasporti: prima i marcati con la chiave dell'avamposto, poi (E2-3c) i marcati di ALTRI avamposti liberi entro
+-- OWPlusAssaultFleetBorrowRadius, infine trasporti liberi non marcati vicini (lasciandone CLAIM_RESERVE ai claim); se ne aggiunge uno alla
+-- volta solo se fa entrare almeno un'altra unita'. Prima di E2-3c un marcato serviva solo al suo avamposto: il 21/12 i 6 di un avamposto
+-- occupavano il tetto dell'armata e gli altri rinunciavano al volo con 'propri=0 presi=0'.
+-- Ritorna plan (solo trasporti con almeno un'unita'), placed, total, ownCount, borrowedCount, left, sharedCount.
 -- ============================================================================
 local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
     local TUm = TU()
-    local own, pool = {}, {}
+    local own, shared, pool = {}, {}, {}
+    local borrowRadius = Flags().OWPlusAssaultFleetBorrowRadius or 0
     for _, t in aiBrain:GetListOfUnits(TRANSPORT_CAT, false, true) or {} do
         if not t.Dead and t.OWPlusAssaultTrip and not TUm.OWPlusAssaultTripActive(t) then
             -- marchio di viaggio scaduto (il thread di rientro e' morto): si toglie, il trasporto torna disponibile
@@ -201,6 +215,14 @@ local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
         if not t.Dead and not TUm.OWPlusAssaultTripActive(t) and TUm.OWPlusTransportStateFree(t) then
             if t.OWPlusAssaultOwner == outpostKey then
                 table.insert(own, t)
+            elseif t.OWPlusAssaultOwner then
+                if borrowRadius > 0 and not t.InUse and not t.Assigning then
+                    local pos = t:GetPosition()
+                    local d = pos and Dist(pos, outpostPos)
+                    if d and d <= borrowRadius then
+                        table.insert(shared, { t = t, d = d })
+                    end
+                end
             elseif not t.OWPlusAssaultOwner and not t.InUse and not t.Assigning and not t.OWPlusM1Trip
                 and not EntityCategoryContains(categories.uea0203, t) then
                 local pos = t:GetPosition()
@@ -214,6 +236,7 @@ local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
         end
     end
     table.sort(pool, function(a, b) return a.d < b.d end)
+    table.sort(shared, function(e, f) return e.d < f.d end)
 
     local reserve = 0
     local LC = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
@@ -237,7 +260,7 @@ local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
     local chosen = {}
     local plan, left = OWPlusAssaultDistribute(units, chosen)
     local placed = 0
-    local ownCount, borrowedCount = 0, 0
+    local ownCount, borrowedCount, sharedCount = 0, 0, 0
 
     for _, t in own do
         if placed >= transportable then
@@ -254,6 +277,25 @@ local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
             chosen = try
             plan, left, placed = np, nl, nplaced
             ownCount = ownCount + 1
+        end
+    end
+    for _, c in shared do
+        if placed >= transportable then
+            break
+        end
+        local try = {}
+        for _, e in chosen do
+            table.insert(try, e)
+        end
+        table.insert(try, c.t)
+        local np, nl = OWPlusAssaultDistribute(units, try)
+        local nplaced = PlacedOf(np)
+        if nplaced > placed then
+            chosen = try
+            plan, left, placed = np, nl, nplaced
+            sharedCount = sharedCount + 1
+            Diag(tostring(aiBrain.Nickname) .. ' ' .. tostring(outpostKey) .. ': considera il trasporto ' .. tostring(c.t.UnitId) .. ' di ' .. tostring(c.t.OWPlusAssaultOwner)
+                .. ' (libero, a ' .. math.floor(c.d) .. ')')
         end
     end
     local taken = 0
@@ -280,10 +322,11 @@ local function GatherTransports(aiBrain, outpostKey, outpostPos, units)
     for _, e in plan do
         if table.getn(e.units) > 0 then
             e.owner = (e.t.OWPlusAssaultOwner == outpostKey)
+            e.shared = (e.t.OWPlusAssaultOwner ~= nil and not e.owner)
             table.insert(pruned, e)
         end
     end
-    return pruned, placed, total, ownCount, borrowedCount, left
+    return pruned, placed, total, ownCount, borrowedCount, left, sharedCount
 end
 
 -- ============================================================================
@@ -425,15 +468,58 @@ end
 -- sbarco (2-40) mentre a meta' strada era 150-980. Qui la minaccia si legge LUNGO la rotta con la mappa di calore di Uveso (celle da 28, la stessa
 -- griglia dei suoi 'Air Path Node'): minaccia 'Air' = somma delle unita' nemiche ANTIAIR (T1 1, T2 3, T3 13, sperimentale 80) piu' la meta' dei vicini.
 -- Prima la retta; se e' calda, fino a due strade sui punti di Uveso (PlatoonGenerateSafePathTo, pesi ROUTE_WEIGHTS); se nessuna e' sotto soglia
--- (o i dati mancano) NON si vola: il plotone parte a piedi come prima. Mai un volo alla cieca.
+-- si vola lo stesso sulla meno esposta (E2-3c, OWPlusAssaultRouteTryAnyway: "ci tenta comunque", decisione dell'utente del 22/12). Se i dati
+-- mancano NON si vola: il plotone parte a piedi come prima. Mai un volo alla cieca.
 -- ============================================================================
 -- Lettore della minaccia 'Air' della mappa di calore di Uveso: modulo e indice dell'armata si ricavano UNA volta (un import per campione costerebbe
 -- molto: ThinWaypoints ne fa qualche migliaio). GetThreatFromHeatMapPosition legge Position.x e .z: serve un Vector, non una tabella {x, y, z}.
+--
+-- E2-3c, lettura ALLARGATA: Uveso conta ogni antiaerea nella SUA cella (meta' nelle 8 vicine), ma un SAM arriva a 60: il 21/12 17 trasporti su 21 sono
+-- morti dove la mappa leggeva 0. Qui ogni cella vale il massimo delle celle a portata: k = ceil(portata / lato cella) - 1, perche' una cella di alone la
+-- mette gia' Uveso (due punti a distanza <= portata stanno in celle distanti al massimo ceil(portata / lato)). Il lato NON e' sempre 28: e' lato mappa / 36,
+-- quindi la portata e' in unita' di distanza e non in celle. Il massimo si calcola solo per le celle toccate (memo del lettore, che vive una decisione).
+-- Ritorna (lettura allargata, lettura della sola cella, k). Con OWPlusAssaultRouteReach = 0 le due letture coincidono (rollback).
 local function MakeHeatReader(aiBrain, tm)
     local armyIndex = aiBrain:GetArmyIndex()
-    return function(x, z)
+    local cellHeat = function(x, z)
         return tm.GetThreatFromHeatMapPosition(armyIndex, Vector(x, 0, z), 'Air') or 0
     end
+    local reach = Flags().OWPlusAssaultRouteReach or 0
+    if reach <= 0 then
+        return cellHeat, cellHeat, 0
+    end
+    local map = tm.GetHeatMapForArmy(armyIndex)
+    local sizeX, sizeZ = tm.GetHeatMapGridSizeXZ()
+    local kx = math.max(0, math.ceil(reach / sizeX) - 1)
+    local kz = math.max(0, math.ceil(reach / sizeZ) - 1)
+    local memo = {}
+    local wideHeat = function(x, z)
+        local gx, gz = tm.GetHeatMapGridIndexFromPosition(Vector(x, 0, z))
+        local column = memo[gx]
+        if not column then
+            column = {}
+            memo[gx] = column
+        end
+        local best = column[gz]
+        if not best then
+            best = 0
+            for ix = gx - kx, gx + kx do
+                local row = map[ix]
+                if row then
+                    for iz = gz - kz, gz + kz do
+                        local cell = row[iz]
+                        local h = cell and cell.threatRing['Air'] or 0
+                        if h > best then
+                            best = h
+                        end
+                    end
+                end
+            end
+            column[gz] = best
+        end
+        return best
+    end
+    return wideHeat, cellHeat, math.max(kx, kz)
 end
 
 -- Minaccia massima sul segmento a-b (campioni ogni ROUTE_SAMPLE_STEP, estremi compresi): ritorna (max, x, z del massimo).
@@ -472,6 +558,29 @@ local function PolylineMax(heat, from, wps)
     return best, bx, bz, total
 end
 
+-- Esposizione di un segmento: minaccia x distanza (campioni a meta' di ogni passo, cosi' due segmenti consecutivi non contano due volte il punto comune).
+local function SegmentExposure(heat, a, b)
+    local len = Dist(a, b)
+    local steps = math.max(1, math.ceil(len / ROUTE_SAMPLE_STEP))
+    local sum = 0
+    for i = 1, steps do
+        local f = (i - 0.5) / steps
+        sum = sum + heat(a[1] + (b[1] - a[1]) * f, a[3] + (b[3] - a[3]) * f)
+    end
+    return sum * len / steps
+end
+
+-- Esposizione della spezzata from -> wps[1] -> ... -> wps[n].
+local function PolylineExposure(heat, from, wps)
+    local prev = from
+    local total = 0
+    for _, wp in wps do
+        total = total + SegmentExposure(heat, prev, wp)
+        prev = wp
+    end
+    return total
+end
+
 -- Lunghezza della spezzata wps[1] -> ... -> wps[n] (senza il tratto dalla partenza).
 local function PolyLen(wps)
     local total = 0
@@ -505,6 +614,31 @@ local function ThinWaypoints(heat, from, wps, thr)
     return out
 end
 
+-- Sfoltimento di una strada NON sicura (E2-3c): qui la soglia non serve (l'arrivo e' quasi sempre caldo e il massimo della strada autorizzerebbe a tagliare
+-- dritto attraverso un SAM). Un salto e' permesso solo se la linea retta non espone piu' del tratto che sostituisce: la strada sfoltita non e' mai
+-- piu' esposta di quella intera.
+local function ThinByExposure(heat, from, wps)
+    local out = {}
+    local prev = from
+    local i = 1
+    local n = table.getn(wps)
+    while i <= n do
+        local j = i
+        local along = SegmentExposure(heat, prev, wps[i])
+        while j < n do
+            along = along + SegmentExposure(heat, wps[j], wps[j + 1])
+            if SegmentExposure(heat, prev, wps[j + 1]) > along then
+                break
+            end
+            j = j + 1
+        end
+        table.insert(out, wps[j])
+        prev = wps[j]
+        i = j + 1
+    end
+    return out
+end
+
 -- Punti di passaggio di una strada di Uveso: copie come tabelle {x, y, z}, l'ultimo e' sempre il punto di sbarco.
 local function PathToWaypoints(path, landing)
     local wps = {}
@@ -520,8 +654,10 @@ local function PathToWaypoints(path, landing)
     return wps
 end
 
--- Ritorna (route, info). route = { kind = 'diretta'|'deviata', tipo, waypoints, lunghezza, max, soglia, directMax, peso }; nil se non c'e' una
--- rotta sicura (info.motivo e i valori letti vanno nel log: servono a tarare la soglia).
+-- Ritorna (route, info). route = { kind = 'diretta'|'deviata'|'diretta-forzata'|'deviata-forzata', tipo, waypoints, lunghezza, max, cella, esposizione, soglia,
+-- directMax, peso, forzata }: max = lettura allargata, cella = lettura della sola cella (la scala dei log fino al 21/12). Se nessuna strada e' sotto soglia:
+-- la meno ESPOSTA (minaccia x distanza), a parita' la retta. Non si confronta il massimo: lo sbarco e' a 50-100 dalla base nemica, quindi il massimo e'
+-- quasi sempre quello dell'arrivo, uguale per tutte. nil se mancano i dati (o con OWPlusAssaultRouteTryAnyway = false: regola di E2-3b).
 function OWPlusAssaultFindRoute(aiBrain, fromPos, landing, transportCount)
     local F = Flags()
     local n = math.max(1, transportCount)
@@ -538,12 +674,24 @@ function OWPlusAssaultFindRoute(aiBrain, fromPos, landing, transportCount)
         return nil, info
     end
 
-    local heat = MakeHeatReader(aiBrain, tm)
+    local heat, cellHeat, reachCells = MakeHeatReader(aiBrain, tm)
+    info.celle = reachCells
+    -- valori comuni a ogni strada scelta, sicura o forzata
+    local function MakeRoute(kind, tipo, wps, len, max, peso)
+        return { kind = kind, tipo = tipo, waypoints = wps, lunghezza = len, max = max, soglia = thr, directMax = info.diretta_max, peso = peso,
+            cella = PolylineMax(cellHeat, fromPos, wps), esposizione = PolylineExposure(heat, fromPos, wps) }
+    end
     local dmax, dx, dz = SegmentMax(heat, fromPos, landing)
     info.diretta_max = dmax
     info.diretta_caldo = math.floor(dx) .. ',' .. math.floor(dz)
     if dmax <= thr then
-        return { kind = 'diretta', tipo = 'diretta', waypoints = { landing }, lunghezza = directLen, max = dmax, soglia = thr, directMax = dmax }, info
+        return MakeRoute('diretta', 'diretta', { landing }, directLen, dmax), info
+    end
+    local tryAnyway = F.OWPlusAssaultRouteTryAnyway == true
+    local best = nil
+    if tryAnyway then
+        best = MakeRoute('diretta-forzata', 'diretta forzata', { landing }, directLen, dmax)
+        table.insert(info.alt, 'retta: esposizione=' .. math.floor(best.esposizione))
     end
 
     local AIAU = import('/lua/ai/aiattackutilities.lua')
@@ -559,11 +707,26 @@ function OWPlusAssaultFindRoute(aiBrain, fromPos, landing, transportCount)
                 .. math.floor(plen) .. ' (' .. math.floor(100 * plen / math.max(1, directLen)) .. '% della retta) punti=' .. table.getn(wps) .. '/' .. table.getn(allNodes) .. ' nodi'
             table.insert(info.alt, desc)
             if pmax <= thr and plen <= ROUTE_MAX_LENGTH_FACTOR * directLen then
-                return { kind = 'deviata', tipo = 'deviata (peso ' .. w .. ')', waypoints = wps, lunghezza = plen, max = pmax, soglia = thr, directMax = dmax, peso = w }, info
+                return MakeRoute('deviata', 'deviata (peso ' .. w .. ')', wps, plen, pmax, w), info
+            end
+            if tryAnyway then
+                local fwps = ThinByExposure(heat, fromPos, allNodes)
+                local fmax, _, _, flen = PolylineMax(heat, fromPos, fwps)
+                local cand = MakeRoute('deviata-forzata', 'deviata (peso ' .. w .. ') forzata', fwps, flen, fmax, w)
+                table.insert(info.alt, 'peso ' .. w .. ' forzata: esposizione=' .. math.floor(cand.esposizione) .. ' minaccia max=' .. math.floor(fmax * 10) / 10 .. ' lunghezza='
+                    .. math.floor(flen) .. ' punti=' .. table.getn(fwps))
+                -- a parita' di esposizione resta la prima (la retta, la piu' corta)
+                if flen <= ROUTE_MAX_LENGTH_FACTOR * directLen and cand.esposizione < best.esposizione then
+                    best = cand
+                end
             end
         end
     end
     info.motivo = 'nessuna rotta sotto soglia'
+    if best then
+        best.forzata = true
+        return best, info
+    end
     return nil, info
 end
 
@@ -723,19 +886,21 @@ end
 local function LogTransportLoss(ctx, p, secs)
     local aiBrain = ctx.aiBrain
     local pos = p.lastPos
-    local air, mobAir, aaStruct, dl, heatHere = -1, -1, -1, -1, -1
+    local air, mobAir, aaStruct, dl, heatHere, wideHere = -1, -1, -1, -1, -1, -1
     local where = 'sconosciuta'
     if pos then
         -- minaccia 'Air' della mappa di calore di Uveso nell'ultima posizione nota: e' la scala della soglia della rotta (la riga di prima usa IMAP piu' unita' note)
-        local okH, hv = pcall(function()
+        local okH, hv, wv = pcall(function()
             local tm = import('/mods/AI-Uveso/lua/AI/AITargetManager.lua')
             if aiBrain.Uveso and tm.GetHeatMapForArmy(aiBrain:GetArmyIndex()) then
-                return MakeHeatReader(aiBrain, tm)(pos[1], pos[3])
+                local wide, cell = MakeHeatReader(aiBrain, tm)
+                return cell(pos[1], pos[3]), wide(pos[1], pos[3])
             end
-            return -1
+            return -1, -1
         end)
         if okH then
             heatHere = hv
+            wideHere = wv
         end
         air = ReadThreat(aiBrain, pos)
         mobAir = table.getn(aiBrain:GetUnitsAroundPoint(categories.MOBILE * categories.AIR, pos, 100, 'Enemy') or {})
@@ -744,7 +909,7 @@ local function LogTransportLoss(ctx, p, secs)
         where = math.floor(pos[1]) .. ',' .. math.floor(pos[3])
     end
     LOG(TAG .. tostring(aiBrain.Nickname) .. ' ' .. ctx.key .. ': trasporto PERSO (' .. tostring(p.t.UnitId) .. ') dopo ' .. secs .. 's di volo, ultima posizione nota ('
-        .. where .. '), distanza dal punto di sbarco=' .. dl .. ', minaccia aerea letta li=' .. tostring(air) .. ', minaccia mappa di calore li=' .. tostring(heatHere) .. ', aerei nemici entro 100=' .. mobAir
+        .. where .. '), distanza dal punto di sbarco=' .. dl .. ', minaccia aerea letta li=' .. tostring(air) .. ', minaccia mappa di calore li=' .. tostring(heatHere) .. ' (allargata=' .. tostring(wideHere) .. '), aerei nemici entro 100=' .. mobAir
         .. ', strutture antiaeree nemiche entro 100=' .. aaStruct .. ', unita a bordo perse=' .. table.getn(p.units) .. ' t=' .. math.floor(GetGameTimeSeconds()) .. 's')
 end
 
@@ -789,6 +954,155 @@ local function AbortOnFoot(ctx, why)
     end
 end
 
+-- Un ordine di carico: di gruppo, e se il motore lo rifiuta un'unita' alla volta. Ritorna le unita' accettate.
+-- Il motore RIFIUTA l'intero ordine (e uccide il thread) se una sola unita' e' gia' agganciata a qualcosa ("One or more units are already attached to
+-- something", partita A del 21/12). IssueTransportLoad non cede: il pcall e' sicuro anche nel Lua 5.0 di FAF. Rifiutato il gruppo, resta a terra solo
+-- l'unita' agganciata e non tutto il carico del trasporto (E2-3c).
+local function OrderTransportLoad(ctx, p, us)
+    local who = TAG .. tostring(ctx.aiBrain.Nickname) .. ' ' .. ctx.key
+    p.lastOrder = GetGameTimeSeconds()
+    local okLoad, errLoad = pcall(IssueTransportLoad, us, p.t)
+    if okLoad then
+        return us
+    end
+    LOG(who .. ': IssueTransportLoad RIFIUTATO dal motore (' .. tostring(errLoad) .. ') per il trasporto ' .. tostring(p.t.UnitId)
+        .. ' con ' .. table.getn(us) .. ' unita: riprovo una alla volta')
+    local accepted = {}
+    for _, u in us do
+        local okOne, errOne = pcall(IssueTransportLoad, { u }, p.t)
+        if okOne then
+            table.insert(accepted, u)
+        else
+            LOG(who .. ': unita ' .. tostring(u.UnitId) .. ' rifiutata anche da sola, resta a terra (' .. tostring(errOne) .. ')')
+        end
+    end
+    LOG(who .. ': carico per unita sul trasporto ' .. tostring(p.t.UnitId) .. ': accettate ' .. table.getn(accepted) .. '/' .. table.getn(us))
+    return accepted
+end
+
+-- Ripresa del carico (OWTEST 1 del 22/12: 7 carichi su 9 alla scadenza, 3 navette abortite). Il motore interrompe il carico senza avvisare: FAF lo sa e ripete
+-- l'ordine alle unita' rimaste (WatchUnitLoading, Transportutilities.lua:1767), noi lo davamo una volta sola. Un trasporto che non si muove e non e' in
+-- 'TransportLoading' con unita' ancora a terra e' fermo: si ripete l'ordine. Niente Warp (FAF teletrasporta l'unita' al secondo tentativo): si vedrebbe.
+local function ResumeLoad(ctx)
+    for _, p in ctx.plan do
+        if Alive(p.t) and not p.t:IsUnitState('Moving') and not p.t:IsUnitState('TransportLoading')
+            and (p.reloads or 0) < RELOAD_MAX and GetGameTimeSeconds() - (p.lastOrder or 0) >= RELOAD_WAIT then
+            -- TransportHasSpaceFor a volte risponde no anche a trasporto vuoto (nota di FAF): gli si crede solo se ha gia' un carico
+            local empty = table.getn(p.t:GetCargo() or {}) == 0
+            local missing = {}
+            for _, u in p.units do
+                if Alive(u) and not IsAttached(u) and (empty or p.t:TransportHasSpaceFor(u)) then
+                    table.insert(missing, u)
+                end
+            end
+            if table.getn(missing) > 0 then
+                p.reloads = (p.reloads or 0) + 1
+                IssueClearCommands(missing)
+                IssueClearCommands({ p.t })
+                OrderTransportLoad(ctx, p, missing)
+                Diag(tostring(ctx.aiBrain.Nickname) .. ' ' .. ctx.key .. ': carico ripreso (' .. p.reloads .. ') sul trasporto ' .. tostring(p.t.UnitId) .. ', mancano '
+                    .. table.getn(missing) .. ' unita su ' .. table.getn(p.units))
+            end
+        end
+    end
+end
+
+-- Perche' il carico non e' completo alla fine dell'attesa: per ogni trasporto lo stato, le riprese e le unita' rimaste a terra.
+local function LogUnboarded(ctx)
+    for _, p in ctx.plan do
+        local dead, waiting, stray, far = 0, 0, 0, 0
+        for _, u in p.units do
+            if not Alive(u) then
+                dead = dead + 1
+            elseif not IsAttached(u) then
+                if u:IsUnitState('WaitingForTransport') then
+                    waiting = waiting + 1
+                else
+                    stray = stray + 1
+                end
+                if Alive(p.t) then
+                    far = math.max(far, Dist(u:GetPosition(), p.t:GetPosition()))
+                end
+            end
+        end
+        if dead + waiting + stray > 0 then
+            local state = 'morto'
+            if Alive(p.t) then
+                state = (p.t:IsUnitState('TransportLoading') and 'in carico') or (p.t:IsUnitState('Moving') and 'in movimento') or 'fermo'
+            end
+            Diag(tostring(ctx.aiBrain.Nickname) .. ' ' .. ctx.key .. ': carico incompleto sul trasporto ' .. tostring(p.t.UnitId) .. ' (' .. state .. ', riprese=' .. (p.reloads or 0)
+                .. '): unita morte=' .. dead .. ' in attesa=' .. waiting .. ' senza ordine=' .. stray .. ' distanza massima=' .. math.floor(far) .. ' su ' .. table.getn(p.units))
+        end
+    end
+end
+
+-- Ordini di carico (E2-3c: funzione a parte, RunShuttle era a 32 upvalue, il massimo del Lua 5.0 di FA). Lascia in p.units solo le unita' accettate dal motore.
+-- Ritorna (attesa massima del carico in s, distanza del trasporto piu' lontano).
+local function OrderLoad(ctx)
+    local plan = ctx.plan
+    -- E2-3c: un trasporto preso da un altro avamposto puo' stare a 500 (un T1 ci mette ~47 s): l'attesa parte dal suo tempo di arrivo, altrimenti i 60 s
+    -- fissi farebbero fallire il carico di quasi ogni prestito lontano.
+    local farthest, approach = 0, 0
+    for _, p in plan do
+        local pos = Alive(p.t) and p.t:GetPosition()
+        if pos then
+            local d = Dist(pos, ctx.outpostPos)
+            farthest = math.max(farthest, d)
+            approach = math.max(approach, d / (SpeedOf(p.t) or DEFAULT_SPEED))
+        end
+    end
+    local loadTimeout = LOAD_TIMEOUT + math.ceil(approach)
+    for _, p in plan do
+        local us = AliveList(p.units)
+        IssueClearCommands(us)
+        IssueClearCommands({ p.t })
+        p.units = OrderTransportLoad(ctx, p, us)
+    end
+    return loadTimeout, farthest
+end
+
+-- Attesa del carico con le riprese. Ritorna i secondi attesi.
+local function WaitLoad(ctx, loadTimeout)
+    local plan = ctx.plan
+    Beat(ctx)
+    local waited = 0
+    while waited < loadTimeout do
+        local units = PlanUnits(plan)
+        local alivePlanned = table.getn(AliveList(units))
+        if alivePlanned == 0 or CountAttached(units) >= alivePlanned or table.getn(AliveTransports(plan)) == 0 then
+            break
+        end
+        WaitSeconds(POLL)
+        waited = waited + POLL
+        Beat(ctx)
+        if ctx.rescued then
+            return waited
+        end
+        ResumeLoad(ctx)
+    end
+    LogUnboarded(ctx)
+    return waited
+end
+
+-- Distanza della rotta (dal trasporto piu' lontano) e velocita' del trasporto piu' lento.
+local function MeasureFlight(flyers, wps)
+    local restLen = PolyLen(wps)
+    local dist, speed = 0, nil
+    for _, t in flyers do
+        local pos = t:GetPosition()
+        if pos then
+            -- lunghezza della rotta dalla posizione di ciascun trasporto: fino al primo punto, poi la spezzata fino allo sbarco
+            dist = math.max(dist, Dist(pos, wps[1]) + restLen)
+        end
+        local sp = SpeedOf(t)
+        if sp and (not speed or sp < speed) then
+            speed = sp
+        end
+    end
+    speed = speed or DEFAULT_SPEED
+    return dist, speed
+end
+
 local function RunShuttle(ctx)
     local aiBrain = ctx.aiBrain
     local nick = tostring(aiBrain.Nickname)
@@ -798,34 +1112,11 @@ local function RunShuttle(ctx)
     LOG(TAG .. nick .. ' ' .. ctx.key .. ': navetta avviata, ' .. planned .. ' unita pianificate su ' .. table.getn(plan) .. ' trasporti')
 
     -- 1. carico
-    for _, p in plan do
-        local us = AliveList(p.units)
-        IssueClearCommands(us)
-        IssueClearCommands({ p.t })
-        -- Il motore RIFIUTA l'intero ordine (e uccide il thread) se una sola unita' e' gia' agganciata a qualcosa ("One or more units are already
-        -- attached to something", partita A del 21/12). IssueTransportLoad non cede: il pcall e' sicuro anche nel Lua 5.0 di FAF. Un ordine
-        -- rifiutato lascia a terra le unita' di quel trasporto (restano non salite e tornano al pool).
-        local okLoad, errLoad = pcall(IssueTransportLoad, us, p.t)
-        if not okLoad then
-            LOG(TAG .. nick .. ' ' .. ctx.key .. ': IssueTransportLoad RIFIUTATO dal motore (' .. tostring(errLoad) .. ') per il trasporto ' .. tostring(p.t.UnitId)
-                .. ' con ' .. table.getn(us) .. ' unita: restano a terra')
-            p.units = {}
-        end
-    end
+    local loadTimeout, farthest = OrderLoad(ctx)
     planned = table.getn(AliveList(PlanUnits(plan)))
-    Beat(ctx)
-    local waited = 0
-    while waited < LOAD_TIMEOUT do
-        local alivePlanned = table.getn(AliveList(PlanUnits(plan)))
-        if alivePlanned == 0 or CountAttached(PlanUnits(plan)) >= alivePlanned or table.getn(AliveTransports(plan)) == 0 then
-            break
-        end
-        WaitSeconds(POLL)
-        waited = waited + POLL
-        Beat(ctx)
-        if ctx.rescued then
-            return
-        end
+    local waited = WaitLoad(ctx, loadTimeout)
+    if ctx.rescued then
+        return
     end
     local loaded = CountAttached(PlanUnits(plan))
     ctx.loaded = loaded
@@ -835,7 +1126,8 @@ local function RunShuttle(ctx)
             table.insert(notBoarded, u)
         end
     end
-    LOG(TAG .. nick .. ' ' .. ctx.key .. ': carico ' .. loaded .. '/' .. planned .. ' in ' .. waited .. 's (non salite=' .. table.getn(notBoarded) .. ')')
+    LOG(TAG .. nick .. ' ' .. ctx.key .. ': carico ' .. loaded .. '/' .. planned .. ' in ' .. waited .. 's (non salite=' .. table.getn(notBoarded) .. ') attesa massima=' .. loadTimeout
+        .. 's trasporto piu lontano=' .. math.floor(farthest))
     if loaded == 0 or loaded < math.ceil(planned * MIN_LOAD_FRACTION) then
         AbortOnFoot(ctx, 'carico-insufficiente ' .. loaded .. '/' .. planned)
         return
@@ -867,21 +1159,7 @@ local function RunShuttle(ctx)
     end
     -- distanza e velocita' si misurano PRIMA del comando: dopo, un trasporto che parte (o salta) subito falserebbe il tempo teorico
     local wps = ctx.route.waypoints
-    local restLen = PolyLen(wps)
-    local dist, speed = 0, nil
-    for _, t in flyers do
-        local pos = t:GetPosition()
-        if pos then
-            -- lunghezza della rotta dalla posizione di ciascun trasporto: fino al primo punto, poi la spezzata fino allo sbarco
-            dist = math.max(dist, Dist(pos, wps[1]) + restLen)
-        end
-        -- la velocita' di volo sta in Air.MaxAirspeed (T1 10,75, T2 14,5, T3 17,5); Physics.MaxSpeed vale 0,5 su tutti i trasporti (segnaposto)
-        local sp = t.Blueprint and t.Blueprint.Air and t.Blueprint.Air.MaxAirspeed
-        if sp and sp > 0 and (not speed or sp < speed) then
-            speed = sp
-        end
-    end
-    speed = speed or DEFAULT_SPEED
+    local dist, speed = MeasureFlight(flyers, wps)
     local theory = dist / speed
     local flyTimeout = dist / (speed * FLIGHT_SPEED_FACTOR) + FLIGHT_MARGIN
     ctx.flightTheory = theory
@@ -989,7 +1267,7 @@ local function RunShuttle(ctx)
     LOG(TAG .. nick .. ' ' .. ctx.key .. ': navetta ' .. (result == 'ok' and 'OK' or 'ESITO') .. ' ' .. result .. ' motivo=' .. tostring(ctx.reason)
         .. ' carico=' .. loaded .. '/' .. planned .. ' atterrate vicino=' .. landedNear .. ' ovunque=' .. landedAny .. ' a bordo=' .. stuck .. ' morte=' .. dead
         .. ' volo=' .. flyWaited .. 's teorico=' .. math.floor(theory) .. 's durata=' .. math.floor(GetGameTimeSeconds() - t0) .. 's trasporti=' .. table.getn(plan)
-        .. ' (propri=' .. ctx.ownCount .. ' presi=' .. ctx.borrowedCount .. ') sbarco: anello=' .. tostring(info.ring) .. ' minaccia aerea=' .. tostring(info.air)
+        .. ' (propri=' .. ctx.ownCount .. ' presi=' .. ctx.borrowedCount .. ' altri avamposti=' .. ctx.sharedCount .. ') sbarco: anello=' .. tostring(info.ring) .. ' minaccia aerea=' .. tostring(info.air)
         .. ' superficie=' .. tostring(info.surf) .. ' soglia=' .. tostring(info.thr and math.floor(info.thr)) .. ' tentativo=' .. tostring(info.try)
         .. (info.forced and ' FORZATO' or '') .. ' obiettivo=' .. tostring(ctx.objective.tipo) .. ' t=' .. math.floor(GetGameTimeSeconds()) .. 's')
     Record(aiBrain, result, loaded, landedNear, ctx.route and ctx.route.kind)
@@ -1105,10 +1383,10 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
     end
 
     -- trasporti e capacita'
-    local plan, placed, total, ownCount, borrowedCount, left = GatherTransports(aiBrain, outpostKey, outpostPos, alive)
+    local plan, placed, total, ownCount, borrowedCount, left, sharedCount = GatherTransports(aiBrain, outpostKey, outpostPos, alive)
     if placed == 0 or placed < math.ceil(total * minCapacity) then
         Diag(nick .. ' ' .. outpostKey .. ': a piedi (capacita insufficiente: ' .. placed .. '/' .. total .. ' unita entrano, minimo ' .. math.ceil(total * minCapacity)
-            .. ', trasporti propri=' .. ownCount .. ' presi=' .. borrowedCount .. ', motivo del volo=' .. reason .. ')')
+            .. ', trasporti propri=' .. ownCount .. ' presi=' .. borrowedCount .. ' altri avamposti=' .. sharedCount .. ', motivo del volo=' .. reason .. ')')
         return false
     end
 
@@ -1125,11 +1403,11 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
         return false
     end
 
-    -- rotta sicura (E2-3b): se non c'e' nessuna strada sotto soglia non si vola, il plotone parte a piedi (nessun marchio, nessun effetto)
+    -- rotta (E2-3b, E2-3c): sotto soglia se c'e', altrimenti la meno esposta (forzata); a piedi solo senza dati o per un errore (nessun marchio, nessun effetto)
     local route, rinfo
     local routeMs = 0
     if F.OWPlusAssaultRouteCheckDisabled then
-        route = { kind = 'non-controllata', tipo = 'diretta non controllata (flag)', waypoints = { landing }, lunghezza = Dist(outpostPos, landing), max = -1, soglia = -1, directMax = -1 }
+        route = { kind = 'non-controllata', tipo = 'diretta non controllata (flag)', waypoints = { landing }, lunghezza = Dist(outpostPos, landing), max = -1, soglia = -1, directMax = -1, cella = -1, esposizione = -1 }
         rinfo = { alt = {} }
     else
         -- il tempo si legge SOLO per il log (la simulazione e' deterministica: una decisione che dipendesse da un orologio causerebbe desync)
@@ -1147,6 +1425,10 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
                 .. (table.getn(rinfo.alt) > 0 and (' | ' .. table.concat(rinfo.alt, ' | ')) or '') .. ' | motivo del volo=' .. reason .. ' | calcolo rotta=' .. routeMs .. 'ms)')
             return false
         end
+        if route.forzata then
+            LOG(TAG .. nick .. ' ' .. outpostKey .. ': nessuna rotta sotto soglia, si vola lo stesso (FORZATA): scelta ' .. route.tipo .. ' esposizione=' .. math.floor(route.esposizione)
+                .. ' minaccia max=' .. math.floor(route.max * 10) / 10 .. ' soglia=' .. route.soglia .. ' oltre la soglia di=' .. math.floor((route.max - route.soglia) * 10) / 10)
+        end
     end
 
     -- impegno: da qui le unita' e i trasporti sono della navetta (nessuna cessione fra qui e il fork)
@@ -1160,7 +1442,7 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
     -- il log si scrive PRIMA dell'impegno: dopo restano solo istruzioni minime (un errore a meta' impegno lascerebbe le unita' sia alla navetta
     -- sia al lancio a piedi del watcher, che chiama questa funzione dentro un pcall)
     LOG(TAG .. nick .. ' ' .. outpostKey .. ': VOLO motivo=' .. reason .. ' unita=' .. n .. ' (classi 1/2/3=' .. classes[1] .. '/' .. classes[2] .. '/' .. classes[3]
-        .. ', non entrano=' .. table.getn(left) .. ', ancora agganciate=' .. table.getn(attachedNow) .. ') trasporti=' .. table.getn(plan) .. ' (propri=' .. ownCount .. ' presi=' .. borrowedCount .. ') capacita=' .. placed .. '/' .. total
+        .. ', non entrano=' .. table.getn(left) .. ', ancora agganciate=' .. table.getn(attachedNow) .. ') trasporti=' .. table.getn(plan) .. ' (propri=' .. ownCount .. ' presi=' .. borrowedCount .. ' altri avamposti=' .. sharedCount .. ') capacita=' .. placed .. '/' .. total
         .. ' obiettivo=' .. objective.tipo .. ' bersaglio=(' .. math.floor(objective.pos[1]) .. ',' .. math.floor(objective.pos[3]) .. ')'
         .. ' sbarco=(' .. math.floor(landing[1]) .. ',' .. math.floor(landing[3]) .. ') anello=' .. tostring(info.ring) .. ' minaccia aerea=' .. tostring(info.air)
         .. ' superficie=' .. tostring(info.surf) .. ' soglia=' .. tostring(math.floor(info.thr or 0)) .. ' tentativo=' .. tostring(info.try)
@@ -1168,6 +1450,7 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
         .. ' scartati(mappa/acqua/percorso)=' .. info.scartati.mappa .. '/' .. info.scartati.acqua .. '/' .. info.scartati.percorso
         .. ' rotta=' .. route.tipo .. ' minaccia max=' .. tostring(math.floor(route.max * 10) / 10) .. ' soglia=' .. tostring(route.soglia) .. ' lunghezza=' .. math.floor(route.lunghezza)
         .. ' retta max=' .. tostring(math.floor(route.directMax * 10) / 10) .. ' punti=' .. table.getn(route.waypoints) .. ' calcolo rotta=' .. routeMs .. 'ms'
+        .. ' lettura a cella max=' .. tostring(math.floor(route.cella * 10) / 10) .. ' esposizione=' .. math.floor(route.esposizione) .. ' celle di portata=' .. tostring(rinfo.celle)
         .. (table.getn(rinfo.alt) > 0 and (' [' .. table.concat(rinfo.alt, ' | ') .. ']') or ''))
     local deadline = now + SHUTTLE_MAX
     aiBrain.OWPlusAssaultBusy[outpostKey] = deadline
@@ -1181,11 +1464,13 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
     for _, p in plan do
         p.t.OWPlusAssaultTrip = now
         p.t.InUse = true
-        p.home = (p.owner and outpostPos) or mainPos or outpostPos
+        -- un trasporto di un altro avamposto torna dove e' stato preso (E2-3c): a MAIN potrebbe finire fuori portata per tutti gli avamposti
+        local from = p.shared and p.t:GetPosition()
+        p.home = (p.owner and outpostPos) or (from and { from[1], from[2], from[3] }) or mainPos or outpostPos
     end
     local ctx = {
         aiBrain = aiBrain, key = outpostKey, outpostPos = outpostPos, plan = plan, units = alive, launchFn = launchFn,
-        landing = landing, info = info, route = route, reason = reason, objective = objective, ownCount = ownCount, borrowedCount = borrowedCount,
+        landing = landing, info = info, route = route, reason = reason, objective = objective, ownCount = ownCount, borrowedCount = borrowedCount, sharedCount = sharedCount,
         finished = false, rescued = false, shuttlePlat = shuttlePlat, deadline = deadline, startedAt = now, beat = now,
     }
     RepoolLeftovers(ctx, attachedNow, 'ancora agganciate alla fabbrica o a un trasporto')
