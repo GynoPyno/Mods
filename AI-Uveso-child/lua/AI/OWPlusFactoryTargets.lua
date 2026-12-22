@@ -215,11 +215,51 @@ OWPlusUpgradeClaimInPlanDisabled = false
 --  OWPLUS_LANDIDLE_DIAG_ENABLED: [OWPlus-DIAG-LandIdle] composizione delle unita' di terra ferme nell'ArmyPool (B31: chi sono, che
 --                               movimento hanno, a che distanza dalla partenza; hook/lua/sim/PlatoonFormManager.lua). Una riga ogni 60 s per IA.
 -- La diagnostica navale e quella aerea hanno il loro flag in OWPlusNavalDiag.lua e OWPlusAirDiag.lua.
+-- Sess.114 (B34 "le due partite", passo 1: apertura; Conoscenze_AI_55 §55.9). Partita 28302840: il comandante costruisce i primi estrattori solo con un
+-- giacimento entro 12 dalla partenza (limite di Uveso), su adaptive_kusoge stanno a 14: la massa iniziale e' finita in fabbriche ed energia, a 1:00 il
+-- magazzino era vuoto (1/s contro 41/s richiesti), primo estrattore a 4:30 e primo attacco a 11:41 (3:39 su una mappa con i giacimenti a 10).
+-- OWPlusOpeningFixDisabled: true = rollback (raggio 12, due estrattori, nessuna attesa).
+-- OWPlusOpeningMassRadius / OWPlusOpeningMassCount: raggio e numero di estrattori che il comandante costruisce per primi ('UC Mass 12').
+-- OWPlusOpeningGateSeconds: la prima fabbrica aerea e gli idrocarburi aspettano due estrattori FINITI, al massimo fino a questo istante di gioco.
+OWPlusOpeningFixDisabled = false
+OWPlusOpeningMassRadius = 20
+OWPlusOpeningMassCount = 4
+OWPlusOpeningGateSeconds = 300
+
+-- Raggio e numero di estrattori del comandante: si leggono al caricamento dei builder (OWPlus Override Base Mass.lua).
+function OWPlusOpeningMassSettings()
+    if OWPlusOpeningFixDisabled then
+        return 12, 2
+    end
+    return OWPlusOpeningMassRadius, OWPlusOpeningMassCount
+end
+
+-- Condizione dei builder: la massa di apertura c'e'? Una volta vera resta vera (perdere gli estrattori piu' tardi non deve bloccare il recupero della
+-- fabbrica aerea). Il tempo massimo serve alle mappe senza giacimenti vicini.
+function OWPlusOpeningMassReady(aiBrain, label)
+    if OWPlusOpeningFixDisabled or aiBrain.OWPlusOpeningMassDone then
+        return true
+    end
+    local now = GetGameTimeSeconds()
+    local built = table.getn(aiBrain:GetListOfUnits(categories.STRUCTURE * categories.MASSEXTRACTION, false, true) or {})
+    if built >= 2 or now >= OWPlusOpeningGateSeconds then
+        aiBrain.OWPlusOpeningMassDone = true
+        LOG('[OWPlus-APERTURA] ' .. tostring(aiBrain.Nickname) .. ': OK, via libera a fabbrica aerea e idrocarburi (estrattori finiti=' .. built .. ', t=' .. math.floor(now)
+            .. 's, chiesto da "' .. tostring(label) .. '")')
+        return true
+    end
+    if not aiBrain.OWPlusOpeningLogAt or now - aiBrain.OWPlusOpeningLogAt >= 15 then
+        aiBrain.OWPlusOpeningLogAt = now
+        LOG('[OWPlus-APERTURA] ' .. tostring(aiBrain.Nickname) .. ': "' .. tostring(label) .. '" aspetta gli estrattori (finiti=' .. built .. '/2, t=' .. math.floor(now) .. 's)')
+    end
+    return false
+end
+
 OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')' .. ' navetta assalto=' .. tostring(not OWPlusAssaultTransportDisabled) .. ' (OWPlusAssaultTransportDisabled=' .. tostring(OWPlusAssaultTransportDisabled) .. ', quota tattica=' .. tostring(OWPlusAssaultTacticalPercent) .. '%, forza-senza-percorso=' .. tostring(OWPlusAssaultForceNoPath) .. ', diag=' .. tostring(OWPLUS_ASSAULT_DIAG_ENABLED) .. ')' .. ' rotta sicura=' .. tostring(not OWPlusAssaultRouteCheckDisabled) .. ' (OWPlusAssaultRouteCheckDisabled=' .. tostring(OWPlusAssaultRouteCheckDisabled) .. ', soglia=' .. tostring(OWPlusAssaultRouteThreatPerTransport) .. ' per trasporto, portata=' .. tostring(OWPlusAssaultRouteReach) .. ', forzata=' .. tostring(OWPlusAssaultRouteTryAnyway) .. ', prestito=' .. tostring(OWPlusAssaultFleetBorrowRadius) .. ')')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')' .. ' navetta assalto=' .. tostring(not OWPlusAssaultTransportDisabled) .. ' (OWPlusAssaultTransportDisabled=' .. tostring(OWPlusAssaultTransportDisabled) .. ', quota tattica=' .. tostring(OWPlusAssaultTacticalPercent) .. '%, forza-senza-percorso=' .. tostring(OWPlusAssaultForceNoPath) .. ', diag=' .. tostring(OWPLUS_ASSAULT_DIAG_ENABLED) .. ')' .. ' rotta sicura=' .. tostring(not OWPlusAssaultRouteCheckDisabled) .. ' (OWPlusAssaultRouteCheckDisabled=' .. tostring(OWPlusAssaultRouteCheckDisabled) .. ', soglia=' .. tostring(OWPlusAssaultRouteThreatPerTransport) .. ' per trasporto, portata=' .. tostring(OWPlusAssaultRouteReach) .. ', forzata=' .. tostring(OWPlusAssaultRouteTryAnyway) .. ', prestito=' .. tostring(OWPlusAssaultFleetBorrowRadius) .. ')' .. ' apertura=' .. tostring(not OWPlusOpeningFixDisabled) .. ' (OWPlusOpeningFixDisabled=' .. tostring(OWPlusOpeningFixDisabled) .. ', raggio estrattori=' .. tostring(OWPlusOpeningMassRadius) .. ', numero=' .. tostring(OWPlusOpeningMassCount) .. ', attesa massima=' .. tostring(OWPlusOpeningGateSeconds) .. 's)')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {

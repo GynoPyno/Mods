@@ -251,6 +251,9 @@ BuilderGroup {
                 categories.STRUCTURE * categories.FACTORY * categories.AIR } },
             { UCBC, 'HaveLessThanUnitsInCategoryBeingBuilt', { 1,
                 categories.STRUCTURE * categories.FACTORY * categories.AIR * categories.TECH1 } },
+            -- Sess.114 (B34 passo 1): "nessuna fabbrica aerea" e' vero anche a inizio partita, quindi questo RECOVER ordinava la prima fabbrica aerea
+            -- (19300, sopra gli estrattori degli ingegneri) con la massa iniziale
+            { OWPlusFactoryTargetsFile, 'OWPlusOpeningMassReady', { 'Air Factory RECOVER' } },
         },
         BuilderType = 'Any',
         BuilderData = {

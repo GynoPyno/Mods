@@ -362,6 +362,8 @@ BuilderGroup {
             -- dell'hydrocarbon (piu' economico e utile prima). Soglia energy (2.0)
             -- invariata, resta l'unico vincolo economico.
             { OWPlusLogCond, 'OWPlusDebugEconIncome', { 0, 2.0, 'Hydrocarbon Push' } },
+            -- Sess.114 (B34 passo 1): prima due estrattori finiti, poi gli idrocarburi
+            { '/mods/AI-Uveso-child/lua/AI/OWPlusFactoryTargets.lua', 'OWPlusOpeningMassReady', { 'Hydrocarbon Push' } },
             -- Sess.98 (richiesta esplicita utente, mappa Astrocraters Rich Huge
             -- 6x6): 90->9999 -- 8-10 depositi vicini allo spawn, solo 2 sfruttati
             -- (stesso limite di raggio fisso gia' documentato in sess.98, ora

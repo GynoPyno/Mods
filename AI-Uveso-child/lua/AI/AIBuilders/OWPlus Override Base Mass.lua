@@ -18,6 +18,10 @@ local OWPlusLogCond = '/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua'
 local NoRushRadius = ScenarioInfo.norushradius or 30
 local BasePanicZone, BaseMilitaryZone, BaseEnemyZone = import('/mods/AI-Uveso/lua/AI/AITargetManager.lua').GetDangerZoneRadii()
 
+-- Sess.114 (B34 passo 1): raggio e numero degli estrattori del comandante (erano 12 e 2 come in Uveso; rollback in OWPlusFactoryTargets.lua)
+local OpeningMassRadius, OpeningMassCount = import('/mods/AI-Uveso-child/lua/AI/OWPlusFactoryTargets.lua').OWPlusOpeningMassSettings()
+LOG('[OWPlus-APERTURA] Override Base Mass: OK, comandante con ' .. OpeningMassCount .. ' estrattori entro ' .. OpeningMassRadius)
+
 local MaxCapMass = 0.10
 local MaxCapStructure = 0.12
 
@@ -51,7 +55,7 @@ BuilderGroup {
         end,
         BuilderConditions = {
             NotOutpost,
-            { MABC, 'CanBuildOnMass', { 'LocationType', 12, -500, 1, 0, 'AntiSurface', 1 }},
+            { MABC, 'CanBuildOnMass', { 'LocationType', OpeningMassRadius, -500, 1, 0, 'AntiSurface', 1 }},
             { UCBC, 'HaveLessThanUnitsWithCategory', { 1, categories.STRUCTURE * categories.MASSEXTRACTION }},
         },
         BuilderType = 'Any',
@@ -77,8 +81,8 @@ BuilderGroup {
         end,
         BuilderConditions = {
             NotOutpost,
-            { MABC, 'CanBuildOnMass', { 'LocationType', 12, -500, 1, 0, 'AntiSurface', 1 }},
-            { UCBC, 'HaveLessThanUnitsWithCategory', { 2, categories.STRUCTURE * categories.MASSEXTRACTION }},
+            { MABC, 'CanBuildOnMass', { 'LocationType', OpeningMassRadius, -500, 1, 0, 'AntiSurface', 1 }},
+            { UCBC, 'HaveLessThanUnitsWithCategory', { OpeningMassCount, categories.STRUCTURE * categories.MASSEXTRACTION }},
         },
         BuilderType = 'Any',
         BuilderData = {
@@ -103,8 +107,8 @@ BuilderGroup {
         end,
         BuilderConditions = {
             NotOutpost,
-            { MABC, 'CanBuildOnMass', { 'LocationType', 12, -500, 1, 0, 'AntiSurface', 1 }},
-            { UCBC, 'HaveLessThanUnitsWithCategory', { 2, categories.STRUCTURE * categories.MASSEXTRACTION }},
+            { MABC, 'CanBuildOnMass', { 'LocationType', OpeningMassRadius, -500, 1, 0, 'AntiSurface', 1 }},
+            { UCBC, 'HaveLessThanUnitsWithCategory', { OpeningMassCount, categories.STRUCTURE * categories.MASSEXTRACTION }},
         },
         BuilderType = 'Any',
         BuilderData = {
