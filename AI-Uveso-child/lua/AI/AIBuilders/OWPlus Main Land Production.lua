@@ -18,8 +18,9 @@
 --      - fasce di priorita' per tier che non si sovrappongono (T3 > T2 > T1): una fabbrica che
 --        puo' costruire T3 sceglie sempre un T3 (CanBuildPlatoon nativo scarta per fabbrica i
 --        template che non puo' costruire, stesso meccanismo dei vecchi builder T2T3);
---      - il T1 si spegne del tutto appena l'IA ha UNA fabbrica di terra T2 o T3 (conteggio
---        globale, voluto: e' un interruttore di fase di gioco, non un obiettivo per base);
+--      - il T1 si spegne quando meta' delle fabbriche di terra di MAIN e angoli e' T2 o superiore,
+--        e comunque dalla prima T3 (sess.115, OWPlusMainT1Allowed; fino a sess.114 bastava UNA
+--        fabbrica T2 in tutta l'armata: le altre fabbriche T1 restavano ferme per minuti);
 --  * i 5 vecchi builder vanilla sono spenti (OWPlus Land Naval.lua), rollback con
 --    OWPlusMainCatalogProductionDisabled = true (OWPlusFactoryTargets.lua).
 --
@@ -29,7 +30,8 @@ local categories = categories
 local UCBC = '/lua/editor/UnitCountBuildConditions.lua'
 local EBC  = '/lua/editor/EconomyBuildConditions.lua'
 local MIBC = '/lua/editor/MiscBuildConditions.lua'
-local OWPlusFactoryTargetsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusFactoryTargets.lua')
+local OWPlusFactoryTargetsFile = '/mods/AI-Uveso-child/lua/AI/OWPlusFactoryTargets.lua'
+local OWPlusFactoryTargetsMod = import(OWPlusFactoryTargetsFile)
 
 -- base della fascia per tier; il roll aggiunge 1..OWPLUS_MAIN_LAND_RANDOM_SPAN (fasce disgiunte)
 local OWPLUS_MAIN_LAND_TIER_PRIORITY = { 18000, 18100, 18200 }
@@ -221,8 +223,13 @@ local function OWPlusMainLandBuilder(c)
         { EBC,  'GreaterThanEconTrend',  { 0.0, 0.0 } },
     }
     if tier == 1 then
-        -- niente T1 appena esiste una fabbrica di terra T2/T3 (no spam T1 a fine partita)
-        table.insert(conditions, { UCBC, 'HaveLessThanUnitsWithCategory', { 1, OWPLUS_MAIN_LAND_T2PLUS_FACTORY } })
+        if OWPlusFactoryTargetsMod.OWPlusTierPaceDisabled then
+            -- niente T1 appena esiste una fabbrica di terra T2/T3 (no spam T1 a fine partita)
+            table.insert(conditions, { UCBC, 'HaveLessThanUnitsWithCategory', { 1, OWPLUS_MAIN_LAND_T2PLUS_FACTORY } })
+        else
+            -- Sess.115 (B34 passo 3): T1 finche' meta' delle fabbriche e' T2, mai dopo la prima T3
+            table.insert(conditions, { OWPlusFactoryTargetsFile, 'OWPlusMainT1Allowed', {} })
+        end
     end
     return Builder {
         BuilderName = 'OWPlus Main Production ' .. kind .. ' T' .. tier .. ' ' .. faction .. ' ' .. unitId,
@@ -249,4 +256,5 @@ end
 BuilderGroup(owplusMainLandBuilders)
 
 LOG('[OWPlus-FACTORY] OWPlus Main Land Production: registrati ' .. table.getn(OWPLUS_MAIN_LAND_CANDIDATES)
-    .. ' builder terra (catalogo avamposti) per MAIN, disattivato=' .. tostring(OWPlusFactoryTargetsMod.OWPlusMainCatalogProductionDisabled))
+    .. ' builder terra (catalogo avamposti) per MAIN, disattivato=' .. tostring(OWPlusFactoryTargetsMod.OWPlusMainCatalogProductionDisabled)
+    .. ', T1 ' .. (OWPlusFactoryTargetsMod.OWPlusTierPaceDisabled and 'fino alla prima fabbrica T2' or 'finche\' meta\' delle fabbriche e\' T2'))

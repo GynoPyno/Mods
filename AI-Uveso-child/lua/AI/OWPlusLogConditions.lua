@@ -37,6 +37,36 @@ function OWPlusOutpostTierUpAllowed(aiBrain, label)
     return true
 end
 
+-- Sess.115 (B34 passo 3): si puo' ordinare una fabbrica T3? Da OWPlusT3StartSeconds in poi, oppure prima se un nemico ha gia' una fabbrica T3 (stessa categoria
+-- del builder 'U2 L UP HQ 2->3 1st Enemy', che resta libero: e' l'eccezione). Una volta vera resta vera. Sta sui builder che portano al PRIMO T3: 'U2 L UP HQ 2->3
+-- 1st Force', 'Late' e 'Full ECO' e i tre T2->T3 degli avamposti; aria e navale di MAIN chiedono gia' una fabbrica di terra T3.
+-- 'U123 Factory Upgrader Rush' e' condiviso con le altre IA Uveso: per loro la risposta e' sempre vera.
+function OWPlusTier3Allowed(aiBrain, label)
+    if OWPlusFactoryTargetsMod.OWPlusTierPaceDisabled or aiBrain.OWPlusTier3Open then
+        return true
+    end
+    if not import('/mods/AI-Uveso-child/lua/AI/OWPlusAirCatalog.lua').OWPlusIsPlusBrain(aiBrain) then
+        return true
+    end
+    local now = GetGameTimeSeconds()
+    local reason = nil
+    if now >= OWPlusFactoryTargetsMod.OWPlusT3StartSeconds then
+        reason = 'tempo raggiunto'
+    elseif UCBCMod.UnitsGreaterAtEnemy(aiBrain, 0, categories.STRUCTURE * categories.FACTORY * categories.TECH3) then
+        reason = 'un nemico ha una fabbrica T3'
+    end
+    if reason then
+        aiBrain.OWPlusTier3Open = true
+        LOG('[OWPlus-FASE] ' .. tostring(aiBrain.Nickname) .. ': OK, via libera al T3: ' .. reason .. ' (t=' .. math.floor(now) .. 's, chiesto da "' .. tostring(label) .. '")')
+        return true
+    end
+    if OWPlusDebugThrottle(aiBrain, 'Tier3Wait', 120) then
+        LOG('[OWPlus-FASE] ' .. tostring(aiBrain.Nickname) .. ': T3 in attesa (t=' .. math.floor(now) .. 's, si apre a '
+            .. tostring(OWPlusFactoryTargetsMod.OWPlusT3StartSeconds) .. 's o col T3 di un nemico)')
+    end
+    return false
+end
+
 -- Fase D1 (B24): flag globale per disattivare la produzione unita' d'attacco
 -- degli avamposti senza rimuovere il codice — richiesto esplicitamente
 -- dall'utente (checklist-sviluppo.md sez.2: sistema centrale, serve un

@@ -18,6 +18,10 @@ local MaxCapStructure = 0.12
 -- Fix sess.76: BuildNotOnLocation (string.find su 'OUT') non funzionava mai — gli
 -- avamposti hanno LocationType tipo "Expansion Area U3", mai 'OUT'.
 local NotOutpost = { UCBC, 'OWPlusNotOutpostLocation', { 'LocationType' } }
+-- Sess.115 (B34 passo 3): attesa del primo T3 (OWPlusTier3Allowed). 'U2 L UP HQ 2->3 1st Enemy' non ce l'ha: e' l'eccezione "il nemico e' gia' in T3".
+-- L'etichetta NON deve contenere 'MAIN': BrainConditionsMonitor (ImportCondition.LocationExists) la prenderebbe per una base inesistente e la condizione
+-- resterebbe falsa per sempre.
+local OWPlusLogCond = '/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua'
 
 -- ============================ --
 --    Builder for Expansions    --
@@ -238,6 +242,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'FactoryUpgrade', 3},
         BuilderConditions = {
             NotOutpost,
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Land HQ 2->3 1st Force' } },
             { UCBC, 'CheckBuildPlattonDelay', { 'FactoryUpgrade' }},
             { UCBC, 'BuildOnlyOnLocation', { 'LocationType', 'MAIN' } },
             { EBC, 'GreaterThanEconTrend', { 0.0, 0.0 } },
@@ -255,6 +260,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'FactoryUpgrade', 3},
         BuilderConditions = {
             NotOutpost,
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Land HQ 2->3 Late' } },
             { UCBC, 'CheckBuildPlattonDelay', { 'FactoryUpgrade' }},
             { EBC, 'GreaterThanEconTrend', { 0.0, 0.0 } },
             { EBC, 'GreaterThanEconStorageRatio', { 0.15, 0.50 } },
@@ -270,6 +276,7 @@ BuilderGroup {
         DelayEqualBuildPlattons = {'FactoryUpgrade', 3},
         BuilderConditions = {
             NotOutpost,
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Land HQ 2->3 Full ECO' } },
             { UCBC, 'CheckBuildPlattonDelay', { 'FactoryUpgrade' }},
             { EBC, 'GreaterThanEconStorageRatio', { 0.90, 0.99 } },
             { UCBC, 'HaveLessThanUnitsInCategoryBeingUpgrade', { 1, categories.STRUCTURE * categories.FACTORY * categories.TECH3 }},

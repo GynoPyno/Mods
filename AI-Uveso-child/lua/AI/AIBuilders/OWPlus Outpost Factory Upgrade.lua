@@ -107,6 +107,7 @@ BuilderGroup {
         BuilderData = { LocationType = 'LocationType' },
         BuilderConditions = {
             { OWPlusLogCond, 'OWPlusOutpostTierUpAllowed', { 'Land Upgrade T2' } },
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Outpost Land 2->3' } }, -- sess.115 (B34 passo 3)
             { OWPlusLogCond, 'OWPlusIsOutpostLocation', { 'LocationType' } },
             { OWPlusLogCond, 'OWPlusDebugEngineersAtLeast', { 'LocationType', OUTPOST_UPGRADE_MIN_ENGINEERS, 'Land Upgrade T2' } },
             { OWPlusLogCond, 'OWPlusDebugEconStorageRatio', { OUTPOST_UPGRADE_STORAGE_RATIO, OUTPOST_UPGRADE_STORAGE_RATIO, 'Land Upgrade T2' } },
@@ -126,6 +127,7 @@ BuilderGroup {
         BuilderData = { LocationType = 'LocationType' },
         BuilderConditions = {
             { OWPlusLogCond, 'OWPlusOutpostTierUpAllowed', { 'Air Upgrade T2' } },
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Outpost Air 2->3' } }, -- sess.115 (B34 passo 3)
             { OWPlusLogCond, 'OWPlusIsOutpostLocation', { 'LocationType' } },
             { OWPlusLogCond, 'OWPlusDebugEngineersAtLeast', { 'LocationType', OUTPOST_UPGRADE_MIN_ENGINEERS, 'Air Upgrade T2' } },
             { OWPlusLogCond, 'OWPlusDebugEconStorageRatio', { OUTPOST_UPGRADE_STORAGE_RATIO, OUTPOST_UPGRADE_STORAGE_RATIO, 'Air Upgrade T2' } },
@@ -174,6 +176,7 @@ BuilderGroup {
         BuilderData = { LocationType = 'LocationType' },
         BuilderConditions = {
             { OWPlusLogCond, 'OWPlusOutpostTierUpAllowed', { 'Naval Upgrade T2' } },
+            { OWPlusLogCond, 'OWPlusTier3Allowed', { 'Outpost Naval 2->3' } }, -- sess.115 (B34 passo 3)
             { OWPlusLogCond, 'OWPlusIsOutpostLocation', { 'LocationType' } },
             { OWPlusLogCond, 'OWPlusDebugEngineersAtLeast', { 'LocationType', OUTPOST_UPGRADE_MIN_ENGINEERS, 'Naval Upgrade T2' } },
             { OWPlusLogCond, 'OWPlusDebugEconStorageRatio', { OUTPOST_UPGRADE_STORAGE_RATIO, OUTPOST_UPGRADE_STORAGE_RATIO, 'Naval Upgrade T2' } },
