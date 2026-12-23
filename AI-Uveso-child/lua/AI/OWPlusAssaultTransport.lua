@@ -784,6 +784,24 @@ local function Finish(ctx)
     end
 end
 
+-- Plotone di attesa ("pool protetto") di un avamposto, UNICO punto da cui si legge o si crea (sorvegliante d'attacco in hook/lua/platoon.lua, RepoolLeftovers).
+-- Sess.115: il motore distrugge un plotone rimasto senza unita', ma il riferimento restava nella tabella: il primo AssignUnitsToPlatoon successivo dava "Game
+-- object has been destroyed" e uccideva il sorvegliante, quindi l'avamposto non attaccava piu' (OWTEST 23/12: 3 volte; 22/12: 4). create = true: se manca lo crea.
+function OWPlusOutpostHoldPool(aiBrain, outpostKey, create)
+    aiBrain.OWPlusOutpostAttackPool = aiBrain.OWPlusOutpostAttackPool or {}
+    local pool = aiBrain.OWPlusOutpostAttackPool[outpostKey]
+    if pool and not aiBrain:PlatoonExists(pool) then
+        LOG('[OWPlus] Outpost (' .. tostring(outpostKey) .. '): OK, plotone di attesa distrutto dal motore (senza piu\' unita\'), tolto (' .. tostring(aiBrain.Nickname) .. ')')
+        pool = nil
+        aiBrain.OWPlusOutpostAttackPool[outpostKey] = nil
+    end
+    if not pool and create then
+        pool = aiBrain:MakePlatoon('', '')
+        aiBrain.OWPlusOutpostAttackPool[outpostKey] = pool
+    end
+    return pool
+end
+
 -- Unita' non a bordo e non atterrate (non caricate o scese davvero prima): tornano al pool protetto dell'avamposto, cosi' contano per il prossimo lancio.
 local function RepoolLeftovers(ctx, leftovers, why)
     local alive = AliveList(leftovers)
@@ -791,12 +809,8 @@ local function RepoolLeftovers(ctx, leftovers, why)
         return
     end
     local aiBrain = ctx.aiBrain
-    aiBrain.OWPlusOutpostAttackPool = aiBrain.OWPlusOutpostAttackPool or {}
-    if not aiBrain.OWPlusOutpostAttackPool[ctx.key] then
-        aiBrain.OWPlusOutpostAttackPool[ctx.key] = aiBrain:MakePlatoon('', '')
-    end
     IssueClearCommands(alive)
-    aiBrain:AssignUnitsToPlatoon(aiBrain.OWPlusOutpostAttackPool[ctx.key], alive, 'Unassigned', 'None')
+    aiBrain:AssignUnitsToPlatoon(OWPlusOutpostHoldPool(aiBrain, ctx.key, true), alive, 'Unassigned', 'None')
     LOG(TAG .. tostring(aiBrain.Nickname) .. ' ' .. ctx.key .. ': ' .. table.getn(alive) .. ' unita ' .. (why or 'non salite sui trasporti') .. ', tornate al pool protetto')
 end
 

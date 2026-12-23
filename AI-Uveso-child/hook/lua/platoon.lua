@@ -261,83 +261,89 @@ local function OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, 
         .. tostring(OWPlusEnemyZone) .. ')' .. (how and (' [' .. how .. ']') or ''))
 end
 
+-- Un giro del sorvegliante (reclamo delle unita' nuove, trasporti d'assalto, lancio a soglia raggiunta). Non cede mai: puo' stare in un pcall (Lua 5.0).
+local function OWPlusOutpostAttackTick(aiBrain, outpostKey, OWPlusLogConditionsMod)
+    local mgr = aiBrain.BuilderManagers[outpostKey]
+    local pos = mgr and mgr.Position
+    if pos and OWPlusLogConditionsMod.OWPlusOutpostAttackEnabled(aiBrain) then
+        -- Reclamo immediato: qualunque unita' da combattimento non ancora
+        -- taggata, vicino alla fabbrica, va nel pool protetto.
+        local nearby = aiBrain:GetUnitsAroundPoint(
+            categories.MOBILE * categories.LAND * (categories.DIRECTFIRE + categories.INDIRECTFIRE)
+                - categories.SHIELD - categories.STEALTHFIELD - categories.EXPERIMENTAL
+                - categories.ENGINEER - categories.SCOUT - categories.COMMAND - categories.SUBCOMMANDER,
+            pos, 20, 'Ally') or {}
+        for _, u in nearby do
+            if not u.Dead and not u:BeenDestroyed() and not u.OWPlusOwnerOutpost then
+                -- Sess.115: il marchio si scrive DOPO l'assegnazione riuscita (prima, un errore lasciava l'unita' marcata ma fuori dal pool, per sempre)
+                aiBrain:AssignUnitsToPlatoon(OWPlusAssaultTransportMod.OWPlusOutpostHoldPool(aiBrain, outpostKey, true), { u }, 'Unassigned', 'None')
+                u.OWPlusOwnerOutpost = outpostKey
+                LOG('[OWPlus] Outpost (' .. outpostKey .. '): OK, unita\' (' .. tostring(u.UnitId)
+                    .. ') reclamata nel pool protetto, sottratta a Former esterni (Fase D3)')
+            end
+        end
+
+        -- Sess.111 (E2-3): i trasporti prodotti dalla fabbrica di questo avamposto escono da ArmyPool (stesso pattern di D3).
+        if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
+            OWPlusAssaultTransportMod.OWPlusAssaultPoolNewTransports(aiBrain, outpostKey)
+        end
+
+        -- Soglia di lancio: conta le unita' vive nel pool protetto,
+        -- confronta con la soglia dinamica, forma ed invia se raggiunta.
+        local holdPlat = OWPlusAssaultTransportMod.OWPlusOutpostHoldPool(aiBrain, outpostKey, false)
+        if holdPlat then
+            local heldUnits = {}
+            for _, u in holdPlat:GetPlatoonUnits() do
+                if not u.Dead then
+                    table.insert(heldUnits, u)
+                end
+            end
+            local founded = aiBrain.OWPlusOutpostFoundedAt and aiBrain.OWPlusOutpostFoundedAt[outpostKey]
+            local elapsed = founded and (GetGameTimeSeconds() - founded) or 0
+            local threshold = OWPlusOutpostAttackThreshold(elapsed)
+            -- Sess.111 (E2-3): unita' in attesa e soglia corrente per OWPlusAssaultFleetNeeded (builder dei trasporti d'assalto).
+            aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
+            aiBrain.OWPlusOutpostHeld[outpostKey] = { held = table.getn(heldUnits), threshold = threshold }
+            if table.getn(heldUnits) >= threshold then
+                -- Sess.111 (E2-3): il pool si svuota prima (le unita' sono gia' in heldUnits): se la navetta lascia a terra qualcuno
+                -- (RepoolLeftovers) il nuovo pool nasce da li', non viene piu' azzerato. TryLaunch ritorna true se il plotone vola
+                -- (le unita' passano alla navetta, che chiamera' il lancio dopo lo sbarco); false = lancio a piedi identico a prima.
+                aiBrain.OWPlusOutpostAttackPool[outpostKey] = nil
+                local flew = false
+                if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
+                    -- Sess.111 (E2-3b): un errore dentro TryLaunch ucciderebbe questo watcher (e con lui tutti i lanci dell'avamposto). TryLaunch non cede
+                    -- (la navetta gira in un fork separato), quindi il pcall e' sicuro nel Lua 5.0 di FAF: su errore si lancia a piedi, con una riga di log.
+                    local okLaunch, launchRes = pcall(OWPlusAssaultTransportMod.OWPlusAssaultTryLaunch, aiBrain, outpostKey, pos, heldUnits,
+                        function(units, how)
+                            OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, how)
+                        end)
+                    if okLaunch then
+                        flew = (launchRes == true)
+                    else
+                        LOG('[OWPlus-ASSALTO] ' .. tostring(aiBrain.Nickname) .. ' ' .. tostring(outpostKey) .. ': ERRORE in OWPlusAssaultTryLaunch ('
+                            .. tostring(launchRes) .. '), lancio a piedi')
+                    end
+                end
+                if not flew then
+                    OWPlusOutpostLaunchAttack(aiBrain, outpostKey, heldUnits, threshold, nil)
+                end
+            end
+        else
+            aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
+            aiBrain.OWPlusOutpostHeld[outpostKey] = nil
+        end
+    end
+end
+
 local function OWPlusOutpostAttackWatcher(aiBrain, outpostKey)
     ForkThread(function()
         local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
         while aiBrain.Status ~= 'Defeat' do
             WaitSeconds(2)
-            local mgr = aiBrain.BuilderManagers[outpostKey]
-            local pos = mgr and mgr.Position
-            if pos and OWPlusLogConditionsMod.OWPlusOutpostAttackEnabled(aiBrain) then
-                -- Reclamo immediato: qualunque unita' da combattimento non ancora
-                -- taggata, vicino alla fabbrica, va nel pool protetto.
-                local nearby = aiBrain:GetUnitsAroundPoint(
-                    categories.MOBILE * categories.LAND * (categories.DIRECTFIRE + categories.INDIRECTFIRE)
-                        - categories.SHIELD - categories.STEALTHFIELD - categories.EXPERIMENTAL
-                        - categories.ENGINEER - categories.SCOUT - categories.COMMAND - categories.SUBCOMMANDER,
-                    pos, 20, 'Ally') or {}
-                for _, u in nearby do
-                    if not u.Dead and not u.OWPlusOwnerOutpost then
-                        u.OWPlusOwnerOutpost = outpostKey
-                        aiBrain.OWPlusOutpostAttackPool = aiBrain.OWPlusOutpostAttackPool or {}
-                        if not aiBrain.OWPlusOutpostAttackPool[outpostKey] then
-                            aiBrain.OWPlusOutpostAttackPool[outpostKey] = aiBrain:MakePlatoon('', '')
-                        end
-                        aiBrain:AssignUnitsToPlatoon(aiBrain.OWPlusOutpostAttackPool[outpostKey], { u }, 'Unassigned', 'None')
-                        LOG('[OWPlus] Outpost (' .. outpostKey .. '): OK, unita\' (' .. tostring(u.UnitId)
-                            .. ') reclamata nel pool protetto, sottratta a Former esterni (Fase D3)')
-                    end
-                end
-
-                -- Sess.111 (E2-3): i trasporti prodotti dalla fabbrica di questo avamposto escono da ArmyPool (stesso pattern di D3).
-                if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
-                    OWPlusAssaultTransportMod.OWPlusAssaultPoolNewTransports(aiBrain, outpostKey)
-                end
-
-                -- Soglia di lancio: conta le unita' vive nel pool protetto,
-                -- confronta con la soglia dinamica, forma ed invia se raggiunta.
-                local holdPlat = aiBrain.OWPlusOutpostAttackPool and aiBrain.OWPlusOutpostAttackPool[outpostKey]
-                if holdPlat then
-                    local heldUnits = {}
-                    for _, u in holdPlat:GetPlatoonUnits() do
-                        if not u.Dead then
-                            table.insert(heldUnits, u)
-                        end
-                    end
-                    local founded = aiBrain.OWPlusOutpostFoundedAt and aiBrain.OWPlusOutpostFoundedAt[outpostKey]
-                    local elapsed = founded and (GetGameTimeSeconds() - founded) or 0
-                    local threshold = OWPlusOutpostAttackThreshold(elapsed)
-                    -- Sess.111 (E2-3): unita' in attesa e soglia corrente per OWPlusAssaultFleetNeeded (builder dei trasporti d'assalto).
-                    aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
-                    aiBrain.OWPlusOutpostHeld[outpostKey] = { held = table.getn(heldUnits), threshold = threshold }
-                    if table.getn(heldUnits) >= threshold then
-                        -- Sess.111 (E2-3): il pool si svuota prima (le unita' sono gia' in heldUnits): se la navetta lascia a terra qualcuno
-                        -- (RepoolLeftovers) il nuovo pool nasce da li', non viene piu' azzerato. TryLaunch ritorna true se il plotone vola
-                        -- (le unita' passano alla navetta, che chiamera' il lancio dopo lo sbarco); false = lancio a piedi identico a prima.
-                        aiBrain.OWPlusOutpostAttackPool[outpostKey] = nil
-                        local flew = false
-                        if not OWPlusFactoryTargetsMod.OWPlusAssaultTransportDisabled then
-                            -- Sess.111 (E2-3b): un errore dentro TryLaunch ucciderebbe questo watcher (e con lui tutti i lanci dell'avamposto). TryLaunch non cede
-                            -- (la navetta gira in un fork separato), quindi il pcall e' sicuro nel Lua 5.0 di FAF: su errore si lancia a piedi, con una riga di log.
-                            local okLaunch, launchRes = pcall(OWPlusAssaultTransportMod.OWPlusAssaultTryLaunch, aiBrain, outpostKey, pos, heldUnits,
-                                function(units, how)
-                                    OWPlusOutpostLaunchAttack(aiBrain, outpostKey, units, threshold, how)
-                                end)
-                            if okLaunch then
-                                flew = (launchRes == true)
-                            else
-                                LOG('[OWPlus-ASSALTO] ' .. tostring(aiBrain.Nickname) .. ' ' .. tostring(outpostKey) .. ': ERRORE in OWPlusAssaultTryLaunch ('
-                                    .. tostring(launchRes) .. '), lancio a piedi')
-                            end
-                        end
-                        if not flew then
-                            OWPlusOutpostLaunchAttack(aiBrain, outpostKey, heldUnits, threshold, nil)
-                        end
-                    end
-                else
-                    aiBrain.OWPlusOutpostHeld = aiBrain.OWPlusOutpostHeld or {}
-                    aiBrain.OWPlusOutpostHeld[outpostKey] = nil
-                end
+            -- Sess.115: un errore in un giro non deve piu' uccidere il sorvegliante (l'avamposto smetteva di attaccare per il resto della partita)
+            local okTick, errTick = pcall(OWPlusOutpostAttackTick, aiBrain, outpostKey, OWPlusLogConditionsMod)
+            if not okTick then
+                LOG('[OWPlus-ERRORE] Outpost (' .. tostring(outpostKey) .. '): errore in un giro del sorvegliante d\'attacco (' .. tostring(aiBrain.Nickname) .. '), riprovo fra 2 s: ' .. tostring(errTick))
             end
         end
     end)

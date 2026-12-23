@@ -297,7 +297,7 @@ PlatoonFormManager = Class(prevClass) {
                 local hold = 0
                 if aiBrain.OWPlusOutpostAttackPool then
                     for _, holdPlat in aiBrain.OWPlusOutpostAttackPool do
-                        if holdPlat and holdPlat.GetPlatoonUnits then
+                        if holdPlat and aiBrain:PlatoonExists(holdPlat) then
                             hold = hold + table.getn(holdPlat:GetPlatoonUnits())
                         end
                     end
