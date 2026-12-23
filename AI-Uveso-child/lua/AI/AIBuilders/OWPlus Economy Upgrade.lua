@@ -92,7 +92,7 @@ BuilderGroup {
         InstanceCount = 5,
         FormRadius = 10000,
         BuilderConditions = {
-            { OWPlusLogCond, 'OWPlusMassStorageAbsoluteGate', { categories.STRUCTURE * categories.MASSSTORAGE * categories.TECH3, 500, 0.80, 'Mass Storage Upgrade T4' } },
+            { OWPlusLogCond, 'OWPlusMassStorageAbsoluteGate', { categories.STRUCTURE * categories.MASSSTORAGE * categories.TECH3, 500, 0.80, 'Mass Storage Upgrade T4', true } },
             -- Categoria destinazione: MASSSTORAGE*ENERGYSTORAGE insieme -- unico
             -- identificatore pulito per il T4 ibrido, che non ha categoria
             -- EXPERIMENTAL (TechLevel='RULEUTL_Secret', non TECH4 nativo).

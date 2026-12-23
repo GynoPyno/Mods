@@ -599,7 +599,8 @@ end
 -- fallback su trend economico non negativo), differisce solo nella risorsa
 -- osservata (MASS invece di ENERGY). Soglie di partenza (500 assoluto, 0.80
 -- ratio) da affinare in base ai prossimi test, come da indicazione utente.
-function OWPlusMassStorageAbsoluteGate(aiBrain, sourceCategory, minStoredMass, mRatio, label)
+-- Sess.115: needsEnergyFloor = true (solo 'Mass Storage Upgrade T4', 100.000 energia l'uno): niente potenziamento, nemmeno col 'force', sotto OWPlusEnergyFloor.
+function OWPlusMassStorageAbsoluteGate(aiBrain, sourceCategory, minStoredMass, mRatio, label, needsEnergyFloor)
     local sourceUnits = aiBrain:GetListOfUnits(sourceCategory, false) or {}
     local total = table.getn(sourceUnits)
     local cap = math.max(1, math.floor(total * 0.20))
@@ -623,6 +624,11 @@ function OWPlusMassStorageAbsoluteGate(aiBrain, sourceCategory, minStoredMass, m
         else
             reason = 'assoluto o ratio insufficiente, force bloccato'
         end
+    end
+    if result and needsEnergyFloor and OWPlusFactoryTargetsMod.OWPlusEnergyBelowFloor(aiBrain) then
+        -- Sess.115: il motivo finisce nel LOG throttled qui sotto
+        result = false
+        reason = 'energia sotto il minimo (' .. tostring(OWPlusFactoryTargetsMod.OWPlusEnergyFloor * 100) .. '%, Sess.115)'
     end
     -- Sess.96: riattivato su richiesta esplicita utente per il test dedicato
     -- al nuovo gate.

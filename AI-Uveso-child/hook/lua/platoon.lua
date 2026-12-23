@@ -536,6 +536,14 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
         if table.getn(MassExtractorUnitList) < forceThreshold then
             return false
         end
+        -- Sess.115: sotto OWPlusEnergyFloor (50%) nessun nuovo T2->T3 e T3->T4, qualunque sia il margine dell'istante (vedi OWPlusFactoryTargets.lua)
+        if techLevel ~= 'TECH1' and OWPlusFactoryTargetsMod.OWPlusEnergyBelowFloor(aiBrain) then
+            if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'ExtractorEnergyFloor_' .. tostring(techLevel), 30) then
+                LOG('[OWPlus-ENERGIA] ' .. tostring(aiBrain.Nickname) .. ': OWPlusExtractorUpgrade(' .. tostring(techLevel) .. '): OK, nessun nuovo upgrade, magazzino energia al '
+                    .. tostring(math.floor(aiBrain:GetEconomyStoredRatio('ENERGY') * 100)) .. '% (minimo ' .. tostring(OWPlusFactoryTargetsMod.OWPlusEnergyFloor * 100) .. '%)')
+            end
+            return false
+        end
         -- Sess.108 (energia; log 28254609: energia a 0% per 22 min con T4 da 0 a 71, e oltre i 22 min il 68-88% della richiesta in
         -- eccesso e' mantenimento dei T4 gia' costruiti): il 'force' qui sotto non frenava mai. Freno a margine: niente NUOVO
         -- upgrade se (reddito - richiesta) di energia e' sotto il mantenimento del nuovo estrattore (TECH1->T2 9/s, TECH2->T3 54/s,

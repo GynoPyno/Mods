@@ -126,8 +126,19 @@ local function UsageLine(aiBrain)
         return nil
     end
     local groups, kinds, total, active = {}, { ingegneri = 0, fabbriche = 0, strutture = 0 }, 0, 0
+    -- Sess.115: chi e' in pausa (EcoManager di Uveso sotto il 50% di energia) resta 'Building' ma non consuma: conteggio a parte, fuori dalla stima e dai bersagli
+    local paused, pausedTotal = 0, 0
     for _, u in aiBrain:GetListOfUnits(USAGE_BUILDERS, false) or {} do
-        if u and not u.Dead and (u:IsUnitState('Building') or u:IsUnitState('Upgrading')) then
+        if u and not u.Dead and (u:IsUnitState('Building') or u:IsUnitState('Upgrading')) and u:IsPaused() then
+            paused = paused + 1
+            local target = u:GetFocusUnit()
+            if target and not target.Dead then
+                local ok, value = pcall(UsageEnergyPerSecond, u, target)
+                if ok and value then
+                    pausedTotal = pausedTotal + value
+                end
+            end
+        elseif u and not u.Dead and (u:IsUnitState('Building') or u:IsUnitState('Upgrading')) then
             active = active + 1
             local kind = UsageBuilderKind(u)
             kinds[kind] = kinds[kind] + 1
@@ -164,7 +175,7 @@ local function UsageLine(aiBrain)
     return '[OWPlus-ECON-USO] ' .. tostring(aiBrain.Name) .. ' [' .. tostring(aiBrain.Nickname) .. '] t=' .. Fmt(GetGameTimeSeconds())
         .. 's | energia magazzino=' .. Fmt(ratio * 100) .. '% richiesta=' .. Fmt(aiBrain:GetEconomyRequested('ENERGY') * 10)
         .. '/s stimato=' .. Fmt(total) .. '/s | costruttori attivi=' .. active .. ' (ingegneri=' .. kinds.ingegneri .. ' fabbriche=' .. kinds.fabbriche
-        .. ' strutture=' .. kinds.strutture .. ') | primi 5 bersagli: ' .. parts
+        .. ' strutture=' .. kinds.strutture .. ') | primi 5 bersagli: ' .. parts .. ' | in pausa: ' .. paused .. ' costruttori (non consumano, a pieno ritmo sarebbero ' .. Fmt(pausedTotal) .. '/s)'
 end
 
 function OWPlusEconDiagReport(aiBrain)
