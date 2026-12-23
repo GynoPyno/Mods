@@ -1380,11 +1380,18 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
         reason = 'senza-percorso (verdetto=' .. tostring(verdict) .. (forced and ', forzato per prova' or '') .. ')'
         minCapacity = MIN_CAPACITY_NOPATH
     else
-        for k, t in aiBrain.OWPlusAssaultBusy do
+        -- Sess.115 (decisione dell'utente, 23/12): fino a OWPlusAssaultMaxShuttles navette insieme per armata (prima una sola: 127 lanci a piedi su 173 per
+        -- questo motivo). Contano solo quelle con la scadenza non passata. Si conta e basta: l'ordine della tabella non influisce sulla decisione.
+        local maxShuttles = F.OWPlusAssaultMaxShuttles or 1
+        local flying = 0
+        for _, t in aiBrain.OWPlusAssaultBusy do
             if t and now < t then
-                Diag(nick .. ' ' .. outpostKey .. ': a piedi (quota tattica: navetta di ' .. tostring(k) .. ' in volo, una sola per armata)')
-                return false
+                flying = flying + 1
             end
+        end
+        if flying >= maxShuttles then
+            Diag(nick .. ' ' .. outpostKey .. ': a piedi (quota tattica: navette in volo ' .. flying .. ' su ' .. maxShuttles .. ' per armata)')
+            return false
         end
         local percent = F.OWPlusAssaultTacticalPercent or 0
         local roll = Random(1, 100)
@@ -1455,7 +1462,13 @@ function OWPlusAssaultTryLaunch(aiBrain, outpostKey, outpostPos, units, launchFn
     end
     -- il log si scrive PRIMA dell'impegno: dopo restano solo istruzioni minime (un errore a meta' impegno lascerebbe le unita' sia alla navetta
     -- sia al lancio a piedi del watcher, che chiama questa funzione dentro un pcall)
-    LOG(TAG .. nick .. ' ' .. outpostKey .. ': VOLO motivo=' .. reason .. ' unita=' .. n .. ' (classi 1/2/3=' .. classes[1] .. '/' .. classes[2] .. '/' .. classes[3]
+    local together = 1      -- questa piu' quelle gia' in corso (solo per il log)
+    for _, t in aiBrain.OWPlusAssaultBusy do
+        if t and now < t then
+            together = together + 1
+        end
+    end
+    LOG(TAG .. nick .. ' ' .. outpostKey .. ': VOLO motivo=' .. reason .. ' navette insieme=' .. together .. ' unita=' .. n .. ' (classi 1/2/3=' .. classes[1] .. '/' .. classes[2] .. '/' .. classes[3]
         .. ', non entrano=' .. table.getn(left) .. ', ancora agganciate=' .. table.getn(attachedNow) .. ') trasporti=' .. table.getn(plan) .. ' (propri=' .. ownCount .. ' presi=' .. borrowedCount .. ' altri avamposti=' .. sharedCount .. ') capacita=' .. placed .. '/' .. total
         .. ' obiettivo=' .. objective.tipo .. ' bersaglio=(' .. math.floor(objective.pos[1]) .. ',' .. math.floor(objective.pos[3]) .. ')'
         .. ' sbarco=(' .. math.floor(landing[1]) .. ',' .. math.floor(landing[3]) .. ') anello=' .. tostring(info.ring) .. ' minaccia aerea=' .. tostring(info.air)
