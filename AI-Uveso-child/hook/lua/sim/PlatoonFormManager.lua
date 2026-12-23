@@ -60,6 +60,8 @@ local OWPlusLandAttackBatchingBuilderNames = {
     -- (sess.100 parte 13: i batch 'OWPlus Land Band S<n> ...' a fasce di velocita' sono
     -- riconosciuti per prefisso in OWPlusIsLandBatchDiagBuilder, sotto)
     ['OWPlus Land T1 Rush 3 6'] = true,
+    ['OWPlus Land T1 Group 6 10'] = true,      -- sess.115 (B34 passo 2)
+    ['OWPlus Land T1 Group 10 16'] = true,
     ['OWPlus Land Intercept Small'] = true,
     ['OWPlus Land Attack Medium'] = true,
     ['OWPlus Land T1 Rush'] = true,

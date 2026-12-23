@@ -255,11 +255,18 @@ function OWPlusOpeningMassReady(aiBrain, label)
     return false
 end
 
+-- Sess.115 (B34 passo 2: taglie degli attacchi di terra di MAIN; Valutazione_B34_due_partite.md). Fino a oggi: gruppi T1 da 3-6 e poi, dal T2, da 20-40.
+--  Gruppi T1 (solo TECH1) da 6-10 fino a OWPlusAttackT1SwitchSeconds, poi da 10-16. Gruppi T2 (solo TECH2) da 12-20 per fascia di velocita', solo in fase 2
+--  (OWPlusLandPhase: MAIN e angoli hanno una fabbrica di terra T2 e nessuna T3). I gruppi 20-30 e 30-40 restano com'erano.
+-- OWPlusAttackSizesDisabled: true = rollback (torna 'OWPlus Land T1 Rush 3 6', gruppi nuovi spenti).
+OWPlusAttackSizesDisabled = false
+OWPlusAttackT1SwitchSeconds = 480
+
 OWPLUS_UPG_DIAG_ENABLED = false
 OWPLUS_PLATOON_DIAG_ENABLED = false
 -- true SOLO per la prova della prossima partita (indagine B31 aperta): a indagine chiusa metterlo a false.
 OWPLUS_LANDIDLE_DIAG_ENABLED = true
-LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')' .. ' navetta assalto=' .. tostring(not OWPlusAssaultTransportDisabled) .. ' (OWPlusAssaultTransportDisabled=' .. tostring(OWPlusAssaultTransportDisabled) .. ', quota tattica=' .. tostring(OWPlusAssaultTacticalPercent) .. '%, forza-senza-percorso=' .. tostring(OWPlusAssaultForceNoPath) .. ', diag=' .. tostring(OWPLUS_ASSAULT_DIAG_ENABLED) .. ')' .. ' rotta sicura=' .. tostring(not OWPlusAssaultRouteCheckDisabled) .. ' (OWPlusAssaultRouteCheckDisabled=' .. tostring(OWPlusAssaultRouteCheckDisabled) .. ', soglia=' .. tostring(OWPlusAssaultRouteThreatPerTransport) .. ' per trasporto, portata=' .. tostring(OWPlusAssaultRouteReach) .. ', forzata=' .. tostring(OWPlusAssaultRouteTryAnyway) .. ', prestito=' .. tostring(OWPlusAssaultFleetBorrowRadius) .. ')' .. ' apertura=' .. tostring(not OWPlusOpeningFixDisabled) .. ' (OWPlusOpeningFixDisabled=' .. tostring(OWPlusOpeningFixDisabled) .. ', raggio estrattori=' .. tostring(OWPlusOpeningMassRadius) .. ', numero=' .. tostring(OWPlusOpeningMassCount) .. ', attesa massima=' .. tostring(OWPlusOpeningGateSeconds) .. 's)')
+LOG('[OWPlus] OWPlusFactoryTargets: OK, diagnostiche UPGDIAG=' .. tostring(OWPLUS_UPG_DIAG_ENABLED) .. ' DIAG-PLATOON=' .. tostring(OWPLUS_PLATOON_DIAG_ENABLED) .. ' DIAG-LandIdle=' .. tostring(OWPLUS_LANDIDLE_DIAG_ENABLED) .. ' (false = spente) tetto T3->T4 in parallelo=' .. tostring(OWPlusT4ParallelCapDisabled and 5 or OWPlusT4ParallelCap) .. ' (OWPlusT4ParallelCapDisabled=' .. tostring(OWPlusT4ParallelCapDisabled) .. ') tetto avamposti=' .. tostring(OWPlusOutpostCapDisabled and 'nessuno' or OWPlusOutpostCap) .. ' (OWPlusOutpostCapDisabled=' .. tostring(OWPlusOutpostCapDisabled) .. ') rilascio slot claim=' .. tostring(not OWPlusClaimSlotReleaseDisabled) .. ' force magazzini energia con ratio=' .. tostring(not OWPlusStorageForceRatioDisabled) .. ' (OWPlusStorageForceRatioDisabled=' .. tostring(OWPlusStorageForceRatioDisabled) .. ') magazzino T3 senza force=' .. tostring(not OWPlusStorageT3ForceOffDisabled) .. ' (OWPlusStorageT3ForceOffDisabled=' .. tostring(OWPlusStorageT3ForceOffDisabled) .. ') freno energia estrattori=' .. tostring(not OWPlusExtractorEnergyBrakeDisabled) .. ' (OWPlusExtractorEnergyBrakeDisabled=' .. tostring(OWPlusExtractorEnergyBrakeDisabled) .. ', magazzino<' .. tostring(OWPlusExtractorEnergyBrakeStock) .. ', mantenimento T2/T3/T4=' .. tostring(OWPlusExtractorUpkeepT2) .. '/' .. tostring(OWPlusExtractorUpkeepT3) .. '/' .. tostring(OWPlusExtractorUpkeepT4) .. ')' .. ' confronto trasporti M1/M3=' .. tostring(not OWPlusTransportTrialDisabled) .. ' (OWPlusTransportTrialDisabled=' .. tostring(OWPlusTransportTrialDisabled) .. ')' .. ' navetta assalto=' .. tostring(not OWPlusAssaultTransportDisabled) .. ' (OWPlusAssaultTransportDisabled=' .. tostring(OWPlusAssaultTransportDisabled) .. ', quota tattica=' .. tostring(OWPlusAssaultTacticalPercent) .. '%, forza-senza-percorso=' .. tostring(OWPlusAssaultForceNoPath) .. ', diag=' .. tostring(OWPLUS_ASSAULT_DIAG_ENABLED) .. ')' .. ' rotta sicura=' .. tostring(not OWPlusAssaultRouteCheckDisabled) .. ' (OWPlusAssaultRouteCheckDisabled=' .. tostring(OWPlusAssaultRouteCheckDisabled) .. ', soglia=' .. tostring(OWPlusAssaultRouteThreatPerTransport) .. ' per trasporto, portata=' .. tostring(OWPlusAssaultRouteReach) .. ', forzata=' .. tostring(OWPlusAssaultRouteTryAnyway) .. ', prestito=' .. tostring(OWPlusAssaultFleetBorrowRadius) .. ')' .. ' apertura=' .. tostring(not OWPlusOpeningFixDisabled) .. ' (OWPlusOpeningFixDisabled=' .. tostring(OWPlusOpeningFixDisabled) .. ', raggio estrattori=' .. tostring(OWPlusOpeningMassRadius) .. ', numero=' .. tostring(OWPlusOpeningMassCount) .. ', attesa massima=' .. tostring(OWPlusOpeningGateSeconds) .. 's)' .. ' taglie attacchi=' .. tostring(not OWPlusAttackSizesDisabled) .. ' (OWPlusAttackSizesDisabled=' .. tostring(OWPlusAttackSizesDisabled) .. ', T1 grande da ' .. tostring(OWPlusAttackT1SwitchSeconds) .. 's)')
 
 -- Obiettivi nuovi (decisione utente): MAIN 3 terra + 2 aria, angoli 2+1, avamposti 2+1.
 local TARGETS = {
@@ -413,6 +420,15 @@ local function OWPlusCensusLayer(aiBrain, bases, counts, layer, category, stats)
                 local complete = unit:GetFractionComplete() >= 1
                 if not complete then
                     counts[bestBase.key].building[layer] = counts[bestBase.key].building[layer] + 1
+                elseif layer == 'land' then
+                    -- Sess.115 (B34): livello delle fabbriche di terra FINITE (durante un potenziamento la fabbrica nuova e' gia' nell'elenco, incompleta)
+                    local tier = 1
+                    if EntityCategoryContains(categories.TECH3 + categories.EXPERIMENTAL, unit) then
+                        tier = 3
+                    elseif EntityCategoryContains(categories.TECH2, unit) then
+                        tier = 2
+                    end
+                    counts[bestBase.key].landTier[tier] = counts[bestBase.key].landTier[tier] + 1
                 end
                 -- Sess.100 parte 11 (sintomo utente: fabbriche ferme in base mentre altre producono): per ogni
                 -- fabbrica COMPLETA di MAIN/angoli si tiene da quanto e' ferma (ne' produce ne' e' in upgrade).
@@ -508,7 +524,7 @@ function OWPlusFactoryCensus(aiBrain)
     local bases = OWPlusFactoryBases(aiBrain)
     local counts = {}
     for _, base in bases do
-        counts[base.key] = { land = 0, air = 0, wrongMgr = 0, building = { land = 0, air = 0 }, idleList = {} }
+        counts[base.key] = { land = 0, air = 0, wrongMgr = 0, building = { land = 0, air = 0 }, landTier = { 0, 0, 0 }, idleList = {} }
     end
     local stats = { maxDist = {} }
     OWPlusCensusLayer(aiBrain, bases, counts, 'land', LAND_FAC, stats)
@@ -516,6 +532,43 @@ function OWPlusFactoryCensus(aiBrain)
     aiBrain.OWPlusFactoryCensusCache = { time = now, counts = counts }
     OWPlusCensusLog(aiBrain, bases, counts, stats)
     return counts
+end
+
+-- Sess.115 (B34): fabbriche di terra finite di MAIN e angoli per livello (T1, T2, T3). Gli avamposti non contano: salgono di livello per conto loro e le
+-- loro T1 terrebbero l'armata "in T1" per tutta la partita.
+function OWPlusLandTiers(aiBrain)
+    local t1, t2, t3 = 0, 0, 0
+    for key, c in OWPlusFactoryCensus(aiBrain) do
+        local kind = OWPlusFactoryKind(key)
+        if kind == 'MAIN' or kind == 'CORNER' then
+            t1 = t1 + c.landTier[1]
+            t2 = t2 + c.landTier[2]
+            t3 = t3 + c.landTier[3]
+        end
+    end
+    return t1, t2, t3
+end
+
+-- Sess.115 (B34): fase di gioco della terra di MAIN. 1 = nessuna fabbrica T2, 2 = almeno una T2, 3 = almeno una T3. Non torna indietro (perdere una fabbrica
+-- non deve riaprire i gruppi e la produzione della fase prima).
+function OWPlusLandPhase(aiBrain)
+    local phase = aiBrain.OWPlusLandPhaseNow
+    if phase == 3 then
+        return 3
+    end
+    local t1, t2, t3 = OWPlusLandTiers(aiBrain)
+    local found = 1
+    if t3 > 0 then
+        found = 3
+    elseif t2 > 0 then
+        found = 2
+    end
+    if not phase or found > phase then
+        aiBrain.OWPlusLandPhaseNow = found
+        LOG('[OWPlus-FASE] ' .. tostring(aiBrain.Nickname) .. ': OK, fase di terra ' .. tostring(phase or 'iniziale') .. ' -> ' .. found .. ' (fabbriche finite di MAIN e angoli T1/T2/T3='
+            .. t1 .. '/' .. t2 .. '/' .. t3 .. ', t=' .. math.floor(GetGameTimeSeconds()) .. 's)')
+    end
+    return aiBrain.OWPlusLandPhaseNow
 end
 
 local function OWPlusCondLog(aiBrain, key, msg)

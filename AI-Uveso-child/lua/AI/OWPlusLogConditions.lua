@@ -1199,9 +1199,11 @@ function OWPlusSpeedBandStarved(aiBrain, groupKey, seconds)
     end
     local starved = now - last >= seconds
     aiBrain.OWPlusSpeedBandStarvedState = aiBrain.OWPlusSpeedBandStarvedState or {}
-    if starved ~= (aiBrain.OWPlusSpeedBandStarvedState[groupKey] or false) then
-        aiBrain.OWPlusSpeedBandStarvedState[groupKey] = starved
-        LOG('[OWPlus-SPEEDBAND] [' .. tostring(aiBrain.Nickname) .. '] OK: ripiego "' .. tostring(groupKey) .. '" '
+    -- Sess.115: la stessa fascia ha due ripieghi con durate diverse (90 s i gruppi T2, 180 s gli altri): stato separato, altrimenti una riga a ogni controllo
+    local stateKey = tostring(groupKey) .. '_' .. tostring(seconds)
+    if starved ~= (aiBrain.OWPlusSpeedBandStarvedState[stateKey] or false) then
+        aiBrain.OWPlusSpeedBandStarvedState[stateKey] = starved
+        LOG('[OWPlus-SPEEDBAND] [' .. tostring(aiBrain.Nickname) .. '] OK: ripiego "' .. tostring(groupKey) .. '" (' .. tostring(seconds) .. 's) '
             .. (starved and 'ATTIVO' or 'spento') .. ' (ultimo plotone della fascia ' .. string.format('%.0f', now - last) .. 's fa, t=' .. string.format('%.0f', now) .. ')')
     end
     return starved

@@ -52,6 +52,40 @@ local function OWPlusBatchPriority(basePriority)
     end
 end
 
+-- Sess.115 (B34 passo 2, taglie): attivo quando il batching e' acceso, il flag delle taglie nuove pure e 'wanted' (momento della partita) e' vero. La PriorityFunction
+-- si ricalcola a ogni giro subito prima della formazione, senza la cache delle BuilderConditions: il cambio e' immediato.
+local function OWPlusSizesPriority(basePriority, wanted)
+    return function(self, aiBrain)
+        if OWPlusMainAttackBatchingDisabled or OWPlusFactoryTargetsMod.OWPlusAttackSizesDisabled then
+            return 0
+        end
+        if wanted(aiBrain) then
+            return basePriority
+        end
+        return 0
+    end
+end
+
+-- Il gruppo T1 3-6 di prima: solo col flag delle taglie nuove spento (rollback)
+local function OWPlusOldSizesPriority(basePriority)
+    return function(self, aiBrain)
+        if OWPlusMainAttackBatchingDisabled or not OWPlusFactoryTargetsMod.OWPlusAttackSizesDisabled then
+            return 0
+        end
+        return basePriority
+    end
+end
+
+local function OWPlusT1SmallTime(aiBrain)
+    return GetGameTimeSeconds() < OWPlusFactoryTargetsMod.OWPlusAttackT1SwitchSeconds
+end
+local function OWPlusT1BigTime(aiBrain)
+    return GetGameTimeSeconds() >= OWPlusFactoryTargetsMod.OWPlusAttackT1SwitchSeconds
+end
+local function OWPlusT2Phase(aiBrain)
+    return OWPlusFactoryTargetsMod.OWPlusLandPhase(aiBrain) == 2
+end
+
 -- Piu' soglie sullo stesso pool: la piu' bassa vincerebbe sempre la corsa
 -- (Conoscenze_AI_54.md §54.5) -> priorita' statica UNIFORME tra i tier di uno stesso
 -- pool + cooldown nativo condiviso DelayEqualBuildPlattons/CheckBuildPlattonDelay
@@ -419,13 +453,45 @@ local owplusLandFormersAggressive = {
     -- sostituiti dai builder a FASCE DI VELOCITA' aggiunti in fondo al gruppo (vedi
     -- OWPlusAddLandSpeedBandBuilders).
 
+    -- Sess.115 (B34 passo 2): gruppi T1 da 6-10 fino a OWPlusAttackT1SwitchSeconds (480), poi da 10-16. Solo TECH1, fuori dal cooldown, priorita' 280 come il
+    -- 3-6 che sostituiscono, marcia in formazione (sciolti da 10-17 si allungavano a "striscia", sess.100 parte 14).
+    Builder {
+        BuilderName = 'OWPlus Land T1 Group 6 10',
+        PlatoonTemplate = 'OWPlusLandAttackT1 6 10',
+        Priority = 280,
+        PriorityFunction = OWPlusSizesPriority(280, OWPlusT1SmallTime),
+        InstanceCount = 50,
+        FormRadius = 10000,
+        BuilderData = OWPlusLandBatchData(true),
+        BuilderConditions = {
+            { MIBC, 'CanPathToCurrentEnemy', { true, 'LocationType' } },
+            { UCBC, 'PoolGreaterAtLocation', { 'LocationType', 5, categories.MOBILE * categories.LAND * categories.TECH1 - categories.EXPERIMENTAL - categories.ENGINEER - categories.SCOUT } },
+        },
+        BuilderType = 'Any',
+    },
+    Builder {
+        BuilderName = 'OWPlus Land T1 Group 10 16',
+        PlatoonTemplate = 'OWPlusLandAttackT1 10 16',
+        Priority = 280,
+        PriorityFunction = OWPlusSizesPriority(280, OWPlusT1BigTime),
+        InstanceCount = 50,
+        FormRadius = 10000,
+        BuilderData = OWPlusLandBatchData(true),
+        BuilderConditions = {
+            { MIBC, 'CanPathToCurrentEnemy', { true, 'LocationType' } },
+            { UCBC, 'PoolGreaterAtLocation', { 'LocationType', 9, categories.MOBILE * categories.LAND * categories.TECH1 - categories.EXPERIMENTAL - categories.ENGINEER - categories.SCOUT } },
+        },
+        BuilderType = 'Any',
+    },
+
+    -- Sess.115: il 3-6 resta solo per il rollback (OWPlusAttackSizesDisabled = true).
     -- T1 RUSH batch: 3-6 unita' (era 2-3) - fuori dal gruppo di cooldown, priorita' 280
     -- (sopra i batch): prende i T1 a gruppi di 3-6, l'early game resta un minimo aggressivo.
     Builder {
         BuilderName = 'OWPlus Land T1 Rush 3 6',
         PlatoonTemplate = 'OWPlusLandAttackIntercept 3 6',
         Priority = 280,
-        PriorityFunction = OWPlusBatchPriority(280),
+        PriorityFunction = OWPlusOldSizesPriority(280),
         InstanceCount = 50,
         FormRadius = 10000,
         BuilderData = OWPlusLandBatchData(),
@@ -482,9 +548,15 @@ local owplusLandFormersAggressive = {
 -- Taglie ridotte rispetto ai vecchi 40-50/30-40: il pool e' diviso tra le fasce.
 local OWPlusMainLandBandFallbackPriority = 268
 local OWPlusMainLandBandFallbackSeconds = 180
+-- Sess.115 (B34 passo 2): gruppo T2 da 12-20, solo in fase 2 (T2 si', T3 no). Visitato dopo il grande (272) e prima del medio (270); stessa pausa della fascia
+-- (90 s), cosi' il gruppo ha il tempo di crescere oltre il minimo. Il ripiego su due fasce parte dopo 90 s invece di 180: su 28238846 13 plotoni a fasce su 19
+-- erano usciti dal ripiego.
+local OWPlusMainLandT2Priority = 271
+local OWPlusMainLandT2FallbackPriority = 269
+local OWPlusMainLandT2FallbackSeconds = 90
 local OWPLUSLOGC = '/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua'
 
-local function OWPlusLandBandBuilder(builderName, templateName, priority, cooldownKey, extraConditions)
+local function OWPlusLandBandBuilder(builderName, templateName, priority, cooldownKey, extraConditions, priorityFunction)
     local conditions = {
         { MIBC, 'CanPathToCurrentEnemy', { true, 'LocationType' } },
     }
@@ -495,7 +567,7 @@ local function OWPlusLandBandBuilder(builderName, templateName, priority, cooldo
         BuilderName = builderName,
         PlatoonTemplate = templateName,
         Priority = priority,
-        PriorityFunction = OWPlusBatchPriority(priority),
+        PriorityFunction = priorityFunction or OWPlusBatchPriority(priority),
         InstanceCount = 50,
         FormRadius = 10000,
         DelayEqualBuildPlattons = { cooldownKey, OWPlusMainLandMediumUnlockSeconds },
@@ -524,14 +596,23 @@ local function OWPlusAddLandSpeedBandBuilders(group)
             OWPlusMainLandBatchPriority, key, {
                 { UCBC, 'CheckBuildPlattonDelay', { key } },
             }))
-        added = added + 2
+        table.insert(group, OWPlusLandBandBuilder(prefix .. ' 12 20', 'OWPlusLandAttackHunt S' .. band .. ' 12 20',
+            OWPlusMainLandT2Priority, key, {
+                { UCBC, 'CheckBuildPlattonDelay', { key } },
+            }, OWPlusSizesPriority(OWPlusMainLandT2Priority, OWPlusT2Phase)))
+        added = added + 3
         if band < bandCount then
+            table.insert(group, OWPlusLandBandBuilder(prefix .. '+ 12 20', 'OWPlusLandAttackHunt S' .. band .. '+ 12 20',
+                OWPlusMainLandT2FallbackPriority, key, {
+                    { UCBC, 'CheckBuildPlattonDelay', { key } },
+                    { OWPLUSLOGC, 'OWPlusSpeedBandStarved', { key, OWPlusMainLandT2FallbackSeconds } },
+                }, OWPlusSizesPriority(OWPlusMainLandT2FallbackPriority, OWPlusT2Phase)))
             table.insert(group, OWPlusLandBandBuilder(prefix .. '+ 20 30', 'OWPlusLandAttackHunt S' .. band .. '+ 20 30',
                 OWPlusMainLandBandFallbackPriority, key, {
                     { UCBC, 'CheckBuildPlattonDelay', { key } },
                     { OWPLUSLOGC, 'OWPlusSpeedBandStarved', { key, OWPlusMainLandBandFallbackSeconds } },
                 }))
-            added = added + 1
+            added = added + 2
         end
     end
     LOG('[OWPlus-SPEEDBAND] Formers: OK, ' .. added .. ' builder a fasce di velocita\' aggiunti a "' .. group.BuilderGroupName .. '" (' .. bandCount .. ' fasce)')
