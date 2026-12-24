@@ -394,6 +394,25 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
     -- log dopo il crash, per il resto della partita).
     local OWPlusLogConditionsMod = import('/mods/AI-Uveso-child/lua/AI/OWPlusLogConditions.lua')
     OWPlusEnsureTemplatesAtUse('OWPlusExtractorUpgrade')
+    -- Sess.116: nessun T3->T4 senza un generatore T3 finito (OWPlusFactoryTargets.lua). Sta PRIMA del ramo economico: quello viene saltato con energia >= 95%, e
+    -- li' dentro il gate lascerebbe partire i T4. Con false il chiamante prova T1->T2 e T2->T3.
+    local t4Generators = 0
+    if techLevel == 'TECH3' then
+        local t4Allowed, generators, generatorId = OWPlusFactoryTargetsMod.OWPlusT4ExtractorAllowed(aiBrain)
+        t4Generators = generators
+        if not t4Allowed then
+            if OWPlusLogConditionsMod.OWPlusDebugThrottle(aiBrain, 'ExtractorT4Generators', 30) then
+                LOG('[OWPlus-T4GATE] ' .. tostring(aiBrain.Nickname) .. ': OK, nessun estrattore T4, generatori T3 finiti=' .. tostring(generators)
+                    .. ' (minimo ' .. tostring(OWPlusFactoryTargetsMod.OWPlusT4ExtractorMinGenerators) .. ') t=' .. tostring(math.floor(GetGameTimeSeconds())) .. 's')
+            end
+            return false
+        end
+        if not aiBrain.OWPlusT4GateOpened then
+            aiBrain.OWPlusT4GateOpened = true
+            LOG('[OWPlus-T4GATE] ' .. tostring(aiBrain.Nickname) .. ': OK, estrattori T4 permessi, generatori T3 finiti=' .. tostring(generators)
+                .. ' (' .. tostring(generatorId) .. ') t=' .. tostring(math.floor(GetGameTimeSeconds())) .. 's')
+        end
+    end
     -- Do we have the eco to upgrade ?
     -- Sess.94: nome nudo non visibile qui (isolamento _G per modulo, stesso
     -- motivo di UpgradeTemplates sopra) -- accesso tramite UUtils importato.
@@ -576,6 +595,11 @@ local function OWPlusExtractorUpgrade(self, aiBrain, MassExtractorUnitList, rati
     if upgradeID and upgradeBuilding then
         if self.Brain[ScenarioInfo.Options.AIPLatoonNameDebug] or ScenarioInfo.Options.AIPLatoonNameDebug == 'all' then
             upgradeBuilding:SetCustomName('Upgrading BaseDist: '..(LowestDistanceToBase or 'Unknown ???'))
+        end
+        if techLevel == 'TECH3' then
+            LOG('[OWPlus-T4GATE] ' .. tostring(aiBrain.Nickname) .. ': OK, avviato estrattore T4, energia ' .. tostring(math.floor(aiBrain:GetEconomyStoredRatio('ENERGY') * 100))
+                .. '% massa ' .. tostring(math.floor(aiBrain:GetEconomyStoredRatio('MASS') * 100)) .. '% generatori T3=' .. tostring(t4Generators)
+                .. ' in upgrade=' .. tostring(UpgradingBuilding) .. ' t=' .. tostring(math.floor(GetGameTimeSeconds())) .. 's')
         end
         IssueUpgrade({upgradeBuilding}, upgradeID)
         coroutine.yield(10)
