@@ -1,0 +1,16 @@
+name         = "AI Ultimate"
+uid          = "dd627caf-af77-4285-bf8c-62b3b8353daa"
+version      = 1
+copyright    = "2026 Matteo"
+description  = "Un'IA scritta da zero: preme sempre, si adatta a quello che costruisci e sa solo quello che ha visto. In sviluppo."
+author       = "Matteo"
+url          = ""
+selectable   = true
+enabled      = true
+exclusive    = false
+ui_only      = false
+requires     = {}
+requiresNames = {}
+conflicts    = {}
+before       = {}
+after        = {}
