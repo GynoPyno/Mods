@@ -799,7 +799,7 @@ local RAGGIO_AIUTI = 80
 local function Scena(brain)
     local scena = {
         Mani = {}, Fabbriche = {}, Presi = {}, Magazzini = {},
-        SenzaPosto = {}, Carri = 0, Permesso = '-', Blackout = 0,
+        SenzaPosto = {}, Negati = {}, Carri = 0, Permesso = '-', Blackout = 0,
     }
     local giacimenti = brain.Economia.Posti
     for i = 1, table.getn(giacimenti) do table.insert(scena.Presi, giacimenti[i].Posizione) end
@@ -956,7 +956,11 @@ local function Prendi(brain, scena, mano, r, tick)
     end
     if not bersaglio and not punti[1] then return false end
     -- per ultimo: chiedere il permesso lascia traccia nel bilancio
-    if not Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato)) then return false end
+    local si, motivo = Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato))
+    if not si then
+        scena.Negati[motivo] = (scena.Negati[motivo] or 0) + 1
+        return false
+    end
 
     local da, a = u:GetPosition(), bersaglio and bersaglio:GetPosition() or punti[1]
     local strada = VDist2(da[1], da[3], a[1], a[3]) / PASSO_INGEGNERE * 10
@@ -1108,10 +1112,16 @@ local function RigaCrescita(brain, scena, tick)
     end
     local massa, chiestaMassa = AlSecondo('MASS')
     local energia, chiestaEnergia = AlSecondo('ENERGY')
+    -- quante volte una mano si è sentita dire di no dall'ultima riga, e perché
+    local negati = {}
+    for motivo, quanti in scena.Negati do table.insert(negati, motivo .. ':' .. quanti) end
+    table.sort(negati)
+    scena.Negati = {}
     Scrivi(brain, string.format('crescita t=%d massa=%d/%d scorta=%d energia=%d/%d scorta=%d blackout=%d '
-        .. 'estrattori=%d/%d/%d carri=%d mani=%d/%d permesso_carro=%s', math.floor(tick / 10), massa, chiestaMassa,
+        .. 'estrattori=%d/%d/%d carri=%d mani=%d/%d permesso_carro=%s negati=%s', math.floor(tick / 10), massa, chiestaMassa,
         Intero(brain:GetEconomyStored('MASS')), energia, chiestaEnergia, Intero(brain:GetEconomyStored('ENERGY')),
-        scena.Blackout, livelli[1], livelli[2], livelli[3], scena.Carri, lavorano, vive, scena.Permesso))
+        scena.Blackout, livelli[1], livelli[2], livelli[3], scena.Carri, lavorano, vive, scena.Permesso,
+        negati[1] and table.concat(negati, ',') or '-'))
 end
 
 function Crescita(brain)

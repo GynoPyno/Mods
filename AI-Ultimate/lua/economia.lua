@@ -434,7 +434,9 @@ local function Potenzia(brain, g, unita)
     if m.Avanza then
         e.Massimo = math.max(e.Massimo, table.getn(inCorso) + math.max(1, math.floor((m.Nuovo - m.Richiesta) / uno)))
     end
-    if e.Attesa or table.getn(inCorso) >= e.Massimo or (not m.Avanza and VicinoLibero(brain, g)) then return end
+    -- un giacimento vicino costa venti volte meno e viene prima, a meno che la massa basti già per tutti e due
+    local abbonda = m.Avanza and m.Scorta >= math.min(massa, 0.9 * m.Capienza)
+    if e.Attesa or table.getn(inCorso) >= e.Massimo or (not abbonda and VicinoLibero(brain, g)) then return end
     local permesso = Bilancio.Permesso(brain, {
         Voce = 'PotenziaEconomia', Lato = 'economia', Massa = massa / tempo, Energia = energia / tempo,
         Mantenimento = Mantenimento(nuovo) - Mantenimento(vecchio), Costo = massa,

@@ -16,6 +16,7 @@ local NEGATA_VALE = 50
 local PASSO = 0.2 * DURATA_GIRO / 10 -- quote: 0,2 punti al secondo
 local SFUMATURA = math.pow(0.5, GIRI_REALE * DURATA_GIRO / 10 / 60)
 local DIFESA_QUASI_FINITA = 10 -- secondi che le mancano
+local RISERVA_DIFESE = 5000 -- di massa, una decina di torrette T2
 local SCORTA_COMANDANTE = 4000 -- di energia: finché non ci sono magazzini il riferimento non cambia
 local SFUMATURA_CONSUMO = math.pow(0.5, DURATA_GIRO / 10 / 20)
 
@@ -610,7 +611,7 @@ local function Spese(brain, lavori)
     local b = brain.Bilancio
     b.SpesaEconomia = b.SpesaEconomia * SFUMATURA
     b.SpesaMilitare = b.SpesaMilitare * SFUMATURA
-    b.OraEconomia, b.OraMilitare, b.MancaDifese = 0, 0, 0
+    b.OraEconomia, b.OraCrescita, b.OraMilitare, b.MancaDifese = 0, 0, 0, 0
     local temporanea = 0
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
@@ -621,6 +622,7 @@ local function Spese(brain, lavori)
             if l.Lato == 'economia' then
                 b.SpesaEconomia = b.SpesaEconomia + l.Massa
                 b.OraEconomia = b.OraEconomia + l.MassaAccesa
+                if l.Voce == 'Crescita' then b.OraCrescita = b.OraCrescita + l.MassaAccesa end
             else
                 b.SpesaMilitare = b.SpesaMilitare + l.Massa
                 b.OraMilitare = b.OraMilitare + l.MassaAccesa
@@ -763,9 +765,10 @@ function Permesso(brain, lavoro)
 
     if voce == 'Energia' or (voce == 'Estrattori' and not EnergiaBassa(brain)) then return true end
     local massa = Conto(brain, 'MASS')
-    -- sotto attacco il resto si comincia solo se, pagato lui e le difese in corso, resta un minuto di entrate
+    -- sotto attacco il resto si comincia solo se, pagato lui e le difese in corso, ne resta per altre difese: un minuto
+    -- di entrate, ma con tante entrate bastano 5.000 (a 775 al secondo un minuto erano 46.500, e 16.000 restavano fermi)
     if p.Attacco and not (voce == 'Estrattori' or voce == 'Difese' or voce == 'AereiDifesa' or voce == 'Unita')
-        and massa.Scorta - lavoro.Costo - b.MancaDifese < 60 * massa.Entrata then
+        and massa.Scorta - lavoro.Costo - b.MancaDifese < math.min(RISERVA_DIFESE, 60 * massa.Entrata) then
         return false, 'attacco'
     end
     if voce == 'Difese' and (p.Scoperta or p.Attacco) then return true end
@@ -785,7 +788,12 @@ function Permesso(brain, lavoro)
     if InCoda(brain, lavoro) then return false, 'massa' end
     if massa.Richiesta + lavoro.Massa <= massa.Nuovo then return true end
     local spesa, parte = b.OraMilitare, 100 - b.Quota
-    if lavoro.Lato == 'economia' then spesa, parte = b.OraEconomia, b.Quota end
+    if voce == 'Crescita' then
+        -- un posto suo: i potenziamenti occupano sempre tutta la quota, e i magazzini devono venire prima dei T3
+        spesa, parte = b.OraCrescita, b.Quota / 2
+    elseif lavoro.Lato == 'economia' then
+        spesa, parte = b.OraEconomia, b.Quota
+    end
     if spesa == 0 or spesa + lavoro.Massa <= parte / 100 * massa.Nuovo then return true end
     return false, 'quota'
 end
@@ -800,6 +808,7 @@ function Crea(brain)
         Manca = 'no',
         SpesaEconomia = 0, SpesaMilitare = 0,
         OraEconomia = 0, OraMilitare = 0, -- massa al secondo che ogni lato spende adesso
+        OraCrescita = 0, -- e quella dell'economia che va in magazzini e fabbricatori
         Fisso = nil, -- energia al secondo che resta quando finiscono i lavori: scudi, estrattori accesi, radar
         MancaDifese = 0, -- massa per finire le difese cominciate
         Consumo = nil, -- media sfumata della richiesta di energia, dal primo giro
