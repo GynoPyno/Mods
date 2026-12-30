@@ -403,6 +403,62 @@ local function Esploratori(brain)
     Crea('aria', 8, 8)
     Crea('aria', -8, -8)
     Scrivi(brain, string.format('esploratori creati=%d', quanti))
+    -- con pochi aerei e poca contraerea un gruppo non si formerebbe mai: se ne chiede uno
+    WaitTicks(301)
+    if not brain.Esploratori or not brain.Territorio then
+        Scrivi(brain, 'esploratori gruppo=no')
+        return
+    end
+    for id = 1, table.getn(brain.Territorio.Zone) do
+        if brain.Territorio.Zone[id].Partenza == 'nemica' then
+            brain.Esploratori.Zone[id].Livello = 3
+            import('/mods/AI-Ultimate/lua/esploratori.lua').Chiedi(brain, id)
+            Scrivi(brain, string.format('esploratori gruppo zona=%d livello=3', id))
+            return
+        end
+    end
+    Scrivi(brain, 'esploratori gruppo=nessuna base nemica')
+end
+
+-- Che cosa dice il gioco di un'unità arrivata: ordini in coda, riposo, atterraggio, carburante e vista.
+-- Prima due tappe, poi senza ordini.
+local function Viaggio(brain, mezzo)
+    WaitTicks(451) -- i segnali hanno finito
+    local x, z = brain:GetArmyStartPos()
+    local dx, dz = ScenarioInfo.size[1] / 2 - x, ScenarioInfo.size[2] / 2 - z
+    local lungo = math.max(1, math.sqrt(dx * dx + dz * dz))
+    local function Tappa(quanto)
+        local px, pz = x + dx / lungo * quanto, z + dz / lungo * quanto
+        return { px, GetSurfaceHeight(px, pz), pz }
+    end
+    local da, prima, meta = Tappa(12), Tappa(40), Tappa(80)
+    local u = CreateUnitHPR(ESPLORATORI[mezzo][brain:GetFactionIndex()], brain.Army, da[1], da[2], da[3], 0, 0, 0)
+    u.Incarico = 'sonda'
+    if mezzo == 'aria' then u:SetFuelRatio(0.5) end
+    local inizio = GetGameTick()
+    local function Guarda(passo, volte, ogni)
+        for _ = 1, volte do
+            WaitTicks(ogni + 1)
+            if u:BeenDestroyed() or u.Dead then
+                Scrivi(brain, string.format('viaggio mezzo=%s perso', mezzo))
+                return false
+            end
+            local p = u:GetPosition()
+            Scrivi(brain, string.format(
+                'viaggio mezzo=%s passo=%s secondi=%d distanza=%.0f ordini=%d riposo=%s strato=%s carburante=%s vista=%s',
+                mezzo, passo, (GetGameTick() - inizio) / 10, VDist2(p[1], p[3], meta[1], meta[3]),
+                table.getn(u:GetCommandQueue()), tostring(u:IsIdleState()), tostring(u:GetCurrentLayer()),
+                Valore(u:GetFuelRatio()), Valore(u:GetIntelRadius('Vision'))))
+        end
+        return true
+    end
+    IssueMove({ u }, prima)
+    IssueMove({ u }, meta)
+    if not Guarda('ordini', 8, 50) then return end
+    IssueClearCommands({ u })
+    if not Guarda('libero', 6, 50) or not Guarda('dopo', 6, 200) then return end
+    u:Destroy()
+    Scrivi(brain, string.format('viaggio mezzo=%s fine', mezzo))
 end
 
 function Avvia(brain)
@@ -416,4 +472,6 @@ function Avvia(brain)
     brain:ForkThread(Carri)
     brain:ForkThread(Segnali)
     brain:ForkThread(Esploratori)
+    brain:ForkThread(Viaggio, 'terra')
+    brain:ForkThread(Viaggio, 'aria')
 end

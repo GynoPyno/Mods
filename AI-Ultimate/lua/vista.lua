@@ -36,8 +36,8 @@ end
 function Segna(brain, unita)
     if unita:GetFractionComplete() < 1 then return end
     local intel = unita.Blueprint.Intel
-    local raggio = intel and intel.VisionRadius
-    if not raggio or raggio == 0 then return end
+    if not intel or not intel.VisionRadius or intel.VisionRadius == 0 then return end
+    local raggio = unita:GetIntelRadius('Vision') -- un aereo a terra vede la metà
     local v, tick = brain.Vista, GetGameTick()
     local lato = v.Lato
     local posizione = unita:GetPosition()
@@ -55,10 +55,26 @@ function Quando(brain, posizione)
     return v.Tick[Indice(v, posizione[1], posizione[3])] or false
 end
 
+local function Caselle(brain, id)
+    local caselle = brain.Vista.Zone[id]
+    if not caselle then error('vista: zona sconosciuta ' .. tostring(id)) end
+    return caselle
+end
+
+-- Quanta parte della zona è stata guardata dal tick `da` in poi, fra 0 e 1
+function Dopo(brain, id, da)
+    local tick, caselle = brain.Vista.Tick, Caselle(brain, id)
+    local viste, n = 0, table.getn(caselle)
+    for i = 1, n do
+        local t = tick[caselle[i]]
+        if t and t >= da then viste = viste + 1 end
+    end
+    return viste / n
+end
+
 function Zona(brain, id)
     local v = brain.Vista
-    local caselle = v.Zone[id]
-    if not caselle then error('vista: zona sconosciuta ' .. tostring(id)) end
+    local caselle = Caselle(brain, id)
     local tick, secondi = GetGameTick(), GetGameTimeSeconds()
     local somma, viste, n = 0, 0, table.getn(caselle)
     for i = 1, n do

@@ -11,6 +11,7 @@ local OGNI_SERVONO = 50
 local OGNI_RIGA = 300
 local ORDINE_PARTITO = 20   -- appena dato un ordine non è ancora partito, e l'unità risulta ferma
 local MARGINE_SCADENZA = 300
+local QUASI_TUTTA = 0.9     -- a missione scaduta basta: una virata larga può saltare una casella
 local RINVIO = 1200
 local ATTESA_GRUPPO = 1200
 local ATTESA_MASSIMA = 1800 -- oltre si parte con quelli che ci sono: gli aerei finiscono il carburante e muoiono altrove
@@ -52,7 +53,7 @@ local function NuovaVoce(unita)
     return {
         Unita = unita, Mezzo = vola and 'aria' or 'terra', Vista = vista,
         Velocita = velocita, Piena = velocita, Scarica = false, Strato = strato,
-        Missione = nil, Ordine = 0,
+        Missione = nil, Ordine = 0, Raduno = nil,
     }
 end
 
@@ -236,6 +237,7 @@ local function VaiAlRaduno(brain, missione)
         local z = math.max(BORDO, math.min(ScenarioInfo.size[2] - BORDO, cz + raggio * math.sin(casa + scarto)))
         local tappe = { Punto(x, z) }
         local voce = missione.Voci[i]
+        voce.Raduno = tappe[1]
         lunga = math.max(lunga, Durata(voce, tappe))
         Ordina(voce, tappe)
     end
@@ -250,7 +252,7 @@ local function Chiudi(brain, missione)
     local tick = GetGameTick()
     local aria = missione.Mezzo == 'aria'
     local esito = 'interrotta'
-    if missione.Finiti > 0 then
+    if missione.Guardata or missione.Finiti > 0 then
         esito = 'vista'
         stato.Richieste[missione.Zona] = nil
     elseif missione.Morti > 0 then
@@ -323,8 +325,18 @@ local function AggiornaVoci(brain)
     end
 end
 
-local function Finito(voce)
-    return GetGameTick() - voce.Ordine >= ORDINE_PARTITO and voce.Unita:IsIdleState()
+-- Per il gioco un aereo arrivato non è mai a riposo, gira in tondo. Quindi al raduno basta esserci passato vicino,
+-- e il giro è finito quando la zona è stata guardata: IsIdleState vale solo a terra.
+local function AlRaduno(voce)
+    if voce.Raduno then
+        local p = voce.Unita:GetPosition()
+        if VDist2(p[1], p[3], voce.Raduno[1], voce.Raduno[3]) <= voce.Vista then voce.Raduno = nil end
+    end
+    return not voce.Raduno
+end
+
+local function FermoATerra(voce)
+    return voce.Mezzo == 'terra' and GetGameTick() - voce.Ordine >= ORDINE_PARTITO and voce.Unita:IsIdleState()
 end
 
 local function MandaAvanti(brain)
@@ -337,13 +349,22 @@ local function MandaAvanti(brain)
         if m.Fase == 'raduno' then
             local tutti = true
             for j = 1, table.getn(m.Voci) do
-                if not Finito(m.Voci[j]) then tutti = false end
+                if not AlRaduno(m.Voci[j]) then tutti = false end
             end
-            if m.Voci[1] and (tutti or scaduta) then VaiAlGiro(brain, m) end
+            if m.Voci[1] and (tutti or scaduta) then
+                Diario.Scrivi(brain, 'esploratori', string.format('raduno zona=%d aerei=%d attesa=%d motivo=%s',
+                    m.Zona, table.getn(m.Voci), math.floor((GetGameTick() - m.Inizio) / 10), tutti and 'arrivati' or 'scaduto'))
+                VaiAlGiro(brain, m)
+            end
         else
+            if m.Mezzo == 'aria' then
+                -- vale anche se li hanno abbattuti dopo: quello che c'era da vedere si è visto
+                local quota = Vista.Dopo(brain, m.Zona, m.Inizio)
+                m.Guardata = quota == 1 or (scaduta and quota >= QUASI_TUTTA)
+            end
             for j = table.getn(m.Voci), 1, -1 do
                 local voce = m.Voci[j]
-                if Finito(voce) then
+                if m.Guardata or FermoATerra(voce) then
                     m.Finiti = m.Finiti + 1
                     Lascia(voce)
                 elseif scaduta then
