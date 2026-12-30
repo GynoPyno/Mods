@@ -109,9 +109,14 @@ local function HaFabbrica(brain)
     return false
 end
 
+-- Un estrattore nuovo si ripaga subito, quindi può usare la scorta di energia fino a metà. Sotto cede il passo: nella
+-- partita del 30/12/2026 cinque insieme chiedevano 330 al secondo con 30 di entrata, e il generatore non finiva mai.
+local function EnergiaBassa(brain) return brain:GetEconomyStoredRatio('ENERGY') < 0.5 end
+
 function Fermabile(brain, lavoro, risorsa)
     local voce = lavoro.Voce
-    if voce == 'Energia' or voce == 'Estrattori' then return false end
+    if voce == 'Energia' then return false end
+    if voce == 'Estrattori' then return risorsa == 'ENERGY' and EnergiaBassa(brain) end
     local p = brain.Pressione
     if voce == 'Scudi' then
         return not (p.Lontano or Pressione.SottoAttacco(brain, lavoro.Unita[1]:GetPosition()))
@@ -620,8 +625,8 @@ function Permesso(brain, lavoro)
     end
     local voce, p, b = lavoro.Voce, brain.Pressione, brain.Bilancio
 
-    if voce == 'Energia' or voce == 'Estrattori' then return true end
-    if p.Attacco and not (voce == 'Difese' or voce == 'AereiDifesa' or voce == 'Unita') then return false, 'attacco' end
+    if voce == 'Energia' or (voce == 'Estrattori' and not EnergiaBassa(brain)) then return true end
+    if p.Attacco and not (voce == 'Estrattori' or voce == 'Difese' or voce == 'AereiDifesa' or voce == 'Unita') then return false, 'attacco' end
     if voce == 'Difese' and (p.Scoperta or p.Attacco) then return true end
 
     local energia, massa = Tetti(brain, 'ENERGY'), Tetti(brain, 'MASS')
@@ -629,6 +634,7 @@ function Permesso(brain, lavoro)
         or lavoro.Mantenimento > math.max(0, energia.Entrata - energia.Richiesta) then
         return Nega(brain, lavoro)
     end
+    if voce == 'Estrattori' then return true end
     local cresce = voce == 'Crescita' or voce == 'PotenziaEconomia'
     if p.Scoperta and (cresce or voce == 'PotenziaMilitare') and massa.Richiesta + lavoro.Massa > massa.Basso then
         return false, 'scoperta'

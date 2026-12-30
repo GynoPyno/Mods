@@ -928,7 +928,7 @@ local function Prendi(brain, scena, mano, r, tick)
     end
     if not bersaglio and not punti[1] then return false end
     -- per ultimo: chiedere il permesso lascia traccia nel bilancio
-    if r.Voce == 'Crescita' and not Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato)) then return false end
+    if not Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato)) then return false end
 
     if bersaglio then
         IssueRepair({ u }, bersaglio)

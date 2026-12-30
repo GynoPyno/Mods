@@ -16,6 +16,7 @@ local ASPETTA_VICINI = 1800  -- poi un giacimento o un magazzino che nessuno fa 
 local PARTENZA_ENTRO = 50
 local RIPROVA_POTENZIA = 600
 local SCELTA_FERMA = 300
+local NESSUNO_VA = 1200
 local ABBANDONATO = 600
 local SERVE_ANCORA = 100
 local CONTROLLO_MAGAZZINI = 50
@@ -26,6 +27,7 @@ local RAGGIO_PERICOLO = 40
 local CELLA = 4
 local AL_SICURO = 0.5
 local FORZA_MINIMA = 5
+local VELOCITA_INGEGNERE = 1.9
 local MARGINE_ENERGIA = 1.1
 local MAI = 1e30 -- math.huge nel Lua del gioco non esiste
 local ATTORNO = { { 2, 0 }, { 0, 2 }, { -2, 0 }, { 0, -2 } }
@@ -96,6 +98,7 @@ local function CreaPosti(brain)
         table.insert(posti, {
             Tipo = tipo, Posizione = { p[1], p[2], p[3] }, Zona = zona,
             Distanza = voce.Distanza + VDist2(centro[1], centro[3], p[1], p[3]), Fronte = voce.Posizione,
+            Acqua = GetSurfaceHeight(p[1], p[3]) > GetTerrainHeight(p[1], p[3]),
             Stato = 'libero', Unita = nil, Finito = false, Livello = 0, Uccisi = 0, Riprova = 0,
         })
     end
@@ -487,11 +490,13 @@ local function Domanda(brain, unita)
     return totale
 end
 
-local function Tempo(brain, g, voce)
+-- `strada`: quanto è lontano il posto
+local function Tempo(brain, g, voce, strada)
     local massa = brain:GetEconomyIncome('MASS') * 10
     local libera = brain.Profilo.EnergiaPerGeneratore * (g.Entrata - g.Fisso)
     if massa <= 0 or libera <= 0 then return MAI end
     return math.max((voce.Massa - brain:GetEconomyStored('MASS')) / massa, voce.Energia / libera)
+        + (strada or 0) / VELOCITA_INGEGNERE
 end
 
 local function Forza(brain, g, id)
@@ -506,7 +511,7 @@ local function Scegli(brain, g, candidati)
     for i = 1, table.getn(candidati) do
         local c = candidati[i]
         local v = c.Voce
-        if Tempo(brain, g, v) <= brain.Profilo.AttesaGeneratore and (not migliore or v.Rende > migliore.Voce.Rende
+        if Tempo(brain, g, v, c.Posto and c.Posto.Distanza) <= brain.Profilo.AttesaGeneratore and (not migliore or v.Rende > migliore.Voce.Rende
             or (v.Rende == migliore.Voce.Rende and v.Massa < migliore.Voce.Massa)) then
             migliore = c
         end
@@ -524,7 +529,8 @@ local function CandidatiGeneratore(brain, g)
         if PuoFare(g, voce.Id) then
             for j = 1, table.getn(posti) do
                 local p = posti[j]
-                if p.Tipo == 'idro' and p.Fronte <= AL_SICURO and Richiedibile(brain, p, g.Tick) then
+                if p.Tipo == 'idro' and p.Fronte <= AL_SICURO and Richiedibile(brain, p, g.Tick)
+                    and (p.Acqua and Catalogo.InAcqua or Catalogo.SuTerra)(voce.Strati) then
                     table.insert(candidati, { Voce = voce, Posto = p })
                     break
                 end
@@ -583,11 +589,17 @@ local function Generatore(brain, g, unita)
         return nil
     end
     local scelta = e.Scelta
+    if scelta and scelta.Posto and g.Tick - scelta.Dal >= NESSUNO_VA then
+        -- chiesto da tanto e mai cominciato: per qualche motivo lì non si riesce
+        Diario.Scrivi(brain, 'economia', 'nessuno costruisce: ' .. scelta.Id)
+        scelta.Posto.Riprova = g.Tick + ATTESA_INGEGNERE
+    end
     if not scelta or g.Tick - scelta.Tick >= SCELTA_FERMA
         or (scelta.Posto and not Richiedibile(brain, scelta.Posto, g.Tick)) then
         local migliore, economico = Scegli(brain, g, CandidatiGeneratore(brain, g))
         local nuova = migliore or economico or { Voce = e.Catalogo.Generatori[1] }
-        scelta = { Id = nuova.Voce.Id, Posto = nuova.Posto, Tick = g.Tick }
+        local stesso = scelta and scelta.Posto == nuova.Posto and scelta.Id == nuova.Voce.Id
+        scelta = { Id = nuova.Voce.Id, Posto = nuova.Posto, Tick = g.Tick, Dal = stesso and scelta.Dal or g.Tick }
         e.Scelta = scelta
     end
     local annuncio = scelta.Id .. ' ' .. (scelta.Posto and scelta.Posto.Id or '-')
@@ -779,7 +791,7 @@ function Crea(brain)
         Attesa = nil, -- { Unita, Tick }: l'ultimo potenziamento ordinato, finché non consuma
         Esclusi = {}, -- [unità] = tick da cui si riprova
         Magazzini = {}, ControlloMagazzini = 0,
-        Scelta = nil, -- { Id, Posto, Tick }: il generatore chiesto
+        Scelta = nil, -- { Id, Posto, Tick, Dal }: il generatore chiesto
         Annunciata = nil,
         ServeFino = 0, -- fino a questo tick la richiesta di un generatore resta aperta
         Cantieri = {}, -- [generatore a metà] = { Quanto, Tick }: quando è avanzato l'ultima volta
@@ -803,5 +815,14 @@ function Avvia(brain)
     end
     Diario.Scrivi(brain, 'economia', string.format('giacimenti=%d vicini=%d idrocarburi=%d irraggiungibili=%d',
         giacimenti, vicini, idrocarburi, e.Irraggiungibili))
+    local function Ids(lista)
+        local ids = {}
+        for i = 1, table.getn(lista) do ids[i] = lista[i].Id end
+        return ids[1] and table.concat(ids, ',') or '-'
+    end
+    local k = e.Catalogo
+    Diario.Scrivi(brain, 'economia', string.format(
+        'catalogo estrattore=%s magazzino=%s generatori=%s idrocarburi=%s fabbricatori=%s',
+        k.Estrattore, k.Magazzino, Ids(k.Generatori), Ids(k.Idrocarburi), Ids(k.Fabbricatori)))
     brain:ForkThread(Ciclo)
 end

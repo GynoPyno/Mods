@@ -13,13 +13,25 @@ function Potenziamento(bp)
     return nil
 end
 
+-- Dove si costruisce, a bit: 1 terra, 2 fondale, 4 sott'acqua, 8 acqua. Nel gioco la tabella del .bp diventa un testo:
+-- il nome se lo strato è uno solo, altrimenti il numero ('3' è terra e fondale).
+local STRATI = { Land = 1, Seabed = 2, Sub = 4, Water = 8, Air = 16, Orbit = 32 }
+local function Strati(bp)
+    local v = bp.Physics.BuildOnLayerCaps
+    if not v then return 1 end
+    return STRATI[v] or tonumber(v) or error('catalogo: strati sconosciuti di ' .. bp.BlueprintId .. ': ' .. tostring(v))
+end
+
+function SuTerra(strati) return math.mod(strati, 2) == 1 end
+function InAcqua(strati) return math.mod(math.floor(strati / 2), 2) == 1 or math.mod(math.floor(strati / 8), 2) == 1 end
+
 local function DaIngegnere(c)
     return c.BUILTBYTIER1ENGINEER or c.BUILTBYTIER2ENGINEER or c.BUILTBYTIER3ENGINEER
 end
 
 local function Voce(id, bp, rende)
     local e = bp.Economy
-    return { Id = id, Massa = e.BuildCostMass, Energia = e.BuildCostEnergy, Rende = rende }
+    return { Id = id, Massa = e.BuildCostMass, Energia = e.BuildCostEnergy, Rende = rende, Strati = Strati(bp) }
 end
 
 -- l'ordine di __blueprints cambia da un PC all'altro: a parità di tutto decide l'Id
@@ -53,18 +65,18 @@ function Crea(brain)
                 local vincolo = bp.Physics.BuildRestriction
                 if vincolo == 'RULEUBR_OnHydrocarbonDeposit' then
                     table.insert(catalogo.Idrocarburi, Voce(id, bp, energia))
-                elseif not vincolo then
+                elseif vincolo ~= 'RULEUBR_OnMassDeposit' and SuTerra(Strati(bp)) then -- senza vincolo il motore scrive RULEUBR_None
                     table.insert(catalogo.Generatori, Voce(id, bp, energia))
                 end
-            elseif c.MASSFABRICATION and not c.ENERGYPRODUCTION and massa > 0 then
+            elseif c.MASSFABRICATION and not c.ENERGYPRODUCTION and massa > 0 and SuTerra(Strati(bp)) then
                 local voce = Voce(id, bp, massa)
                 voce.Mantenimento = economia.MaintenanceConsumptionPerSecondEnergy or 0
                 table.insert(catalogo.Fabbricatori, voce)
             end
-            if c.MASSEXTRACTION and c.TECH1 and Potenziamento(bp) then
+            if c.MASSEXTRACTION and c.TECH1 and Potenziamento(bp) and SuTerra(Strati(bp)) then
                 estrattore = MenoCaro(estrattore, id, bp)
             end
-            if c.MASSSTORAGE and c.TECH1 and not c.ENERGYSTORAGE then
+            if c.MASSSTORAGE and c.TECH1 and not c.ENERGYSTORAGE and SuTerra(Strati(bp)) then
                 magazzino = MenoCaro(magazzino, id, bp)
             end
         end
