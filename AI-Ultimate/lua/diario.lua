@@ -8,6 +8,7 @@ Canali = {
     prova = false,
     mappa = true,
     memoria = true,
+    esploratori = true,
 }
 
 function Scrivi(brain, canale, testo)

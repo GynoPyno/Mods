@@ -56,6 +56,7 @@ AIBrain = Class(StandardBrain) {
             self.Territorio.Riassunto, GetSystemTimeSecondsOnlyForProfileUse() - inizio))
         import('/mods/AI-Ultimate/lua/vista.lua').Crea(self, self.Mappa)
         Memoria.Avvia(self)
+        import('/mods/AI-Ultimate/lua/esploratori.lua').Avvia(self)
     end,
 
     Avvio = function(self)

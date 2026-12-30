@@ -213,8 +213,18 @@ local function Segnali(brain)
     local avvisi = {}
     local diPrima = brain.OnIntelChange
     brain.OnIntelChange = function(self, segnale, tipo, valore)
-        -- morta l'unità, GetSource non la dà più: la si riconosce dal segnale
-        table.insert(avvisi, { unita = segnale:GetSource() or false, segnale = segnale, tipo = tipo, valore = valore, tick = GetGameTick() })
+        -- alla morte GetSource può non dare più l'unità: la si riconosce dal segnale.
+        -- '!' = senza unità, '*' = unità già distrutta, '~' = morta ma ancora presente
+        local unita = segnale:GetSource() or false
+        local stato = ''
+        if not unita then
+            stato = '!'
+        elseif IsDestroyed(unita) then
+            stato = '*'
+        elseif unita.Dead then
+            stato = '~'
+        end
+        table.insert(avvisi, { unita = unita, segnale = segnale, tipo = tipo, valore = valore, tick = GetGameTick(), stato = stato })
         return diPrima(self, segnale, tipo, valore)
     end
 
@@ -225,9 +235,10 @@ local function Segnali(brain)
         table.insert(create, unita)
         return unita
     end
-    -- immobile: l'IA nemica gli darebbe ordini e lo porterebbe via
+    -- immobile: l'IA nemica gli darebbe ordini e lo porterebbe via.
+    -- UEF: quello Cybran di un'IA ha sempre la mimetica accesa, e a vista non si identifica mai
     local function Esploratore(dx, dz)
-        local unita = Crea('url0101', nemico, dx, dz)
+        local unita = Crea('uel0101', nemico, dx, dz)
         unita:SetImmobile(true)
         return unita
     end
@@ -241,7 +252,7 @@ local function Segnali(brain)
 
     local ultimi = {} -- l'ultimo segnale ottenuto di ogni unità
     local function Riga(passo, nome, unita)
-        -- '!' = avviso arrivato senza unità; di_nessuno = quelli che nemmeno dal segnale si sa di chi sono
+        -- di_nessuno = gli avvisi senza unità che nemmeno dal segnale si sa di chi sono
         local elenco, diNessuno = {}, 0
         for _, a in ipairs(avvisi) do
             local sua = a.unita == unita
@@ -256,7 +267,7 @@ local function Segnali(brain)
                 if not trovata then diNessuno = diNessuno + 1 end
             end
             if sua then
-                table.insert(elenco, a.tipo .. (a.valore and '+' or '-') .. (a.tick - inizio) .. (a.unita and '' or '!'))
+                table.insert(elenco, a.tipo .. (a.valore and '+' or '-') .. (a.tick - inizio) .. a.stato)
             end
         end
         local distrutta = unita:BeenDestroyed()
@@ -300,6 +311,7 @@ local function Segnali(brain)
 
     Inizia()
     local occhio = Crea('url0101', brain.Army, 10, 0)
+    occhio.Incarico = 'sonda'
     WaitTicks(30)
     Riga('vista', 'edificio', edificio)
     Riga('vista', 'mobile', mobile)
@@ -314,6 +326,7 @@ local function Segnali(brain)
     local nuovo = Esploratore(0, 4)
     usati[nuovo.EntityId] = true
     occhio = Crea('url0101', brain.Army, 36, 0)
+    occhio.Incarico = 'sonda'
     WaitTicks(30)
     Riga('radar', 'edificio', edificio)
     Riga('radar', 'mobile', mobile)
@@ -339,9 +352,22 @@ local function Segnali(brain)
 
     Inizia()
     occhio = Crea('url0101', brain.Army, 10, 0)
+    occhio.Incarico = 'sonda'
     WaitTicks(30)
     Riga('ritorno', 'edificio', edificio)
     Riga('ritorno', 'nuovo', nuovo)
+
+    -- come i carri della partita del 30/12/2026: muore sotto gli occhi dell'IA
+    Inizia()
+    local visto = Esploratore(4, 4)
+    usati[visto.EntityId] = true
+    WaitTicks(30)
+    Riga('vista_ancora', 'visto', visto)
+
+    Inizia()
+    Uccidi(visto)
+    WaitTicks(30)
+    Riga('morte_vista', 'visto', visto)
 
     local altro = Crea('ueb1101', nemico, 0, 8)
     WaitTicks(10)
@@ -350,6 +376,33 @@ local function Segnali(brain)
     for _, unita in ipairs(create) do Distruggi(unita) end
     brain.OnIntelChange = nil
     Scrivi(brain, 'segnali fine')
+end
+
+local ESPLORATORI = {
+    terra = { 'uel0101', 'ual0101', 'url0101', 'xsl0101' },
+    aria = { 'uea0101', 'uaa0101', 'ura0101', 'xsa0101' },
+}
+
+-- Unità vere da far muovere agli esploratori: quello che fanno si legge nel loro canale del diario.
+local function Esploratori(brain)
+    WaitTicks(601) -- i segnali hanno finito
+    local x, z = brain:GetArmyStartPos()
+    local fazione = brain:GetFactionIndex()
+    local quanti = 0
+    local function Crea(mezzo, dx, dz)
+        local px, pz = x + dx, z + dz
+        CreateUnitHPR(ESPLORATORI[mezzo][fazione], brain.Army, px, GetSurfaceHeight(px, pz), pz, 0, 0, 0)
+        quanti = quanti + 1
+    end
+    Crea('terra', 8, 0)
+    Crea('aria', -8, 0)
+    Scrivi(brain, string.format('esploratori creati=%d', quanti))
+    WaitTicks(901)
+    Crea('aria', 0, 8)
+    Crea('aria', 0, -8)
+    Crea('aria', 8, 8)
+    Crea('aria', -8, -8)
+    Scrivi(brain, string.format('esploratori creati=%d', quanti))
 end
 
 function Avvia(brain)
@@ -362,4 +415,5 @@ function Avvia(brain)
     brain:ForkThread(Depositi)
     brain:ForkThread(Carri)
     brain:ForkThread(Segnali)
+    brain:ForkThread(Esploratori)
 end
