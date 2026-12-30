@@ -53,7 +53,7 @@ local function NuovaVoce(unita)
     return {
         Unita = unita, Mezzo = vola and 'aria' or 'terra', Vista = vista,
         Velocita = velocita, Piena = velocita, Scarica = false, Strato = strato,
-        Missione = nil, Ordine = 0, Raduno = nil, Arrivata = false,
+        Missione = nil, Ordine = 0, Raduno = nil, Arrivata = false, Verso = nil,
     }
 end
 
@@ -142,8 +142,9 @@ end
 
 local function Punto(x, z) return { x, GetSurfaceHeight(x, z), z } end
 
--- Le tappe che fanno vedere tutta la zona partendo da `da`
-function Giro(brain, id, da, vista)
+-- Le tappe che fanno vedere tutta la zona partendo da `da`, e la casella della prima.
+-- Con `dal` bastano le caselle non ancora guardate da quel tick in poi
+function Giro(brain, id, da, vista, dal)
     local v = brain.Vista
     local caselle = v.Zone[id]
     local centri = {}
@@ -160,6 +161,16 @@ function Giro(brain, id, da, vista)
     local tappe, visti = {}, {}
     local posizione = da
     local restano = table.getn(centri)
+    local prima = nil
+    if dal then
+        for i = 1, table.getn(caselle) do
+            local guardata = v.Tick[caselle[i]]
+            if guardata and guardata >= dal then
+                visti[i] = true
+                restano = restano - 1
+            end
+        end
+    end
     while restano > 0 do
         local scelto, minima = nil, nil
         for i = 1, table.getn(centri) do
@@ -169,6 +180,7 @@ function Giro(brain, id, da, vista)
             end
         end
         local tappa = centri[scelto]
+        prima = prima or caselle[scelto]
         table.insert(tappe, tappa)
         for i = 1, table.getn(centri) do
             if not visti[i] and (i == scelto or DistanzaDalTratto(centri[i], posizione, tappa) <= 0.9 * vista) then
@@ -178,7 +190,7 @@ function Giro(brain, id, da, vista)
         end
         posizione = tappa
     end
-    return tappe
+    return tappe, prima
 end
 
 local function Ordina(voce, tappe)
@@ -207,11 +219,27 @@ local function VaiAlGiro(brain, missione, strada)
     local lunga = 0
     for i = 1, table.getn(missione.Voci) do
         local voce = missione.Voci[i]
-        local tappe = Giro(brain, missione.Zona, voce.Unita:GetPosition(), voce.Vista)
+        local tappe, prima = Giro(brain, missione.Zona, voce.Unita:GetPosition(), voce.Vista)
+        voce.Verso = prima
         lunga = math.max(lunga, Durata(voce, tappe, strada))
         Ordina(voce, tappe)
     end
     missione.Scade = Scadenza(lunga)
+end
+
+-- Un aereo vira largo: per centrare tappe vicine fa dei cerchi. Vista la casella verso cui andava,
+-- il giro si rifà da dove si trova con quelle che mancano, e quasi mai arriva fino al punto
+local function Prosegui(brain, missione)
+    local tick = brain.Vista.Tick
+    for i = 1, table.getn(missione.Voci) do
+        local voce = missione.Voci[i]
+        local guardata = tick[voce.Verso]
+        if guardata and guardata >= missione.Inizio then
+            local tappe, prima = Giro(brain, missione.Zona, voce.Unita:GetPosition(), voce.Vista, missione.Inizio)
+            voce.Verso = prima
+            Ordina(voce, tappe)
+        end
+    end
 end
 
 -- Quanto dista dal centro il cerchio dei punti di raduno
@@ -382,6 +410,7 @@ local function MandaAvanti(brain)
                 -- vale anche se li hanno abbattuti dopo: quello che c'era da vedere si è visto
                 local quota = Vista.Dopo(brain, m.Zona, m.Inizio)
                 m.Guardata = quota == 1 or (scaduta and quota >= QUASI_TUTTA)
+                if not m.Guardata and not scaduta then Prosegui(brain, m) end
             end
             for j = table.getn(m.Voci), 1, -1 do
                 local voce = m.Voci[j]

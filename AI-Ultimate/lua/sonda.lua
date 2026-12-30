@@ -420,6 +420,26 @@ local function Esploratori(brain)
     Scrivi(brain, 'esploratori gruppo=nessuna base nemica')
 end
 
+-- Dove sono gli aerei in missione, una volta al secondo per un minuto da quando ne nascono quattro: x, z, zona e fase
+local function Traccia(brain)
+    WaitTicks(1521)
+    if not brain.Esploratori then return end
+    for _ = 1, 60 do
+        local parti = {}
+        local voci = brain.Esploratori.Voci
+        for i = 1, table.getn(voci) do
+            local v = voci[i]
+            if v.Mezzo == 'aria' and not v.Unita:BeenDestroyed() and not v.Unita.Dead then
+                local p = v.Unita:GetPosition()
+                table.insert(parti, string.format('%s:%.0f,%.0f,%s', tostring(v.Unita.EntityId), p[1], p[3],
+                    v.Missione and v.Missione.Zona .. v.Missione.Fase or 'nessuna'))
+            end
+        end
+        Scrivi(brain, 'traccia ' .. table.concat(parti, ' '))
+        WaitTicks(11)
+    end
+end
+
 -- Che cosa dice il gioco di un'unità arrivata: ordini in coda, riposo, atterraggio, carburante e vista.
 -- Prima due tappe, poi senza ordini.
 local function Viaggio(brain, mezzo)
@@ -472,6 +492,7 @@ function Avvia(brain)
     brain:ForkThread(Carri)
     brain:ForkThread(Segnali)
     brain:ForkThread(Esploratori)
+    brain:ForkThread(Traccia)
     brain:ForkThread(Viaggio, 'terra')
     brain:ForkThread(Viaggio, 'aria')
 end
