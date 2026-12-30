@@ -85,13 +85,20 @@ local function Nemici(brain)
     return nemici
 end
 
+-- Quanto esercito c'è in quella classe: un esploratore non attacca nessuno
+local function Esercito(totali, classe, campo)
+    return totali[classe][campo] - totali.Esploratori[classe][campo]
+end
+
 -- La massa media delle unità mobili che si conoscono: vale per i puntini di cui non si sa niente
 local function Media(totali)
     if totali then
-        local quante = totali.Terra.Quante + totali.Mare.Quante + totali.Aria.Quante
-        if quante > 0 then
-            return (totali.Terra.Massa + totali.Mare.Massa + totali.Aria.Massa) / quante
+        local quante, massa = 0, 0
+        for _, classe in ipairs({ 'Terra', 'Mare', 'Aria' }) do
+            quante = quante + Esercito(totali, classe, 'Quante')
+            massa = massa + Esercito(totali, classe, 'Massa')
         end
+        if quante > 0 then return massa / quante end
     end
     return MEDIA_IGNOTA
 end
@@ -133,10 +140,14 @@ local function Guarda(brain, nemici)
         if t then
             -- gli sperimentali stanno a parte e non contano in Livello
             livello = math.max(livello, t.Livello, t.Sperimentali[1] and 4 or 0)
-            g.Terra = math.max(g.Terra, t.Terra.Fidata + t.Mare.Fidata + t.IgnotiSuolo * media)
-            g.Aria = math.max(g.Aria, t.Aria.Fidata + t.IgnotiAria * media)
-            g.Fisse = g.Fisse + t.Difese.Fidata + t.Contraerea.Fidata
-            g.Mobili = g.Mobili + t.Terra.Fidata + t.Aria.Fidata + t.Mare.Fidata
+            g.Terra = math.max(g.Terra, Esercito(t, 'Terra', 'Fidata') + Esercito(t, 'Mare', 'Fidata')
+                + t.IgnotiSuolo * media)
+            g.Aria = math.max(g.Aria, Esercito(t, 'Aria', 'Fidata') + t.IgnotiAria * media)
+            -- la massa intera e non quella fidata: gli edifici si ricordano per sempre e le unità sbiadiscono,
+            -- e dopo ogni ricognizione i nemici sembrerebbero chiusi in difesa
+            g.Fisse = g.Fisse + t.Difese.Massa + t.Contraerea.Massa
+            g.Mobili = g.Mobili + Esercito(t, 'Terra', 'Massa') + Esercito(t, 'Aria', 'Massa')
+                + Esercito(t, 'Mare', 'Massa') + (t.IgnotiSuolo + t.IgnotiAria) * media
         end
         p.Livelli[armata] = livello
         if livello == 0 or livello >= 3 or (t and (t.Sperimentali[1] or t.Atomiche[1])) then
@@ -159,7 +170,7 @@ local function Vicini(brain, medie)
         -- la memoria registra anche alleati e civili fino al suo giro: contano solo i nemici
         local media = medie[nota.Armata]
         if media and nota.Attivo and nota.Posizione and ATTACCANTI[nota.Classe]
-            and not (nota.Tipo and __blueprints[nota.Tipo].CategoriesHash.SCOUT) then
+            and not nota.Esploratore then
             table.insert(attivi, nota.Posizione)
             if VDist2(nota.Posizione[1], nota.Posizione[3], x, z) <= RAGGIO_BASE + MARGINE_ATTACCO then
                 if nota.Classe == 'Ignoto' then

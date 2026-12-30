@@ -75,6 +75,7 @@ local function Identifica(nota, bp)
     nota.Livello = Livello(c)
     nota.Edificio = c.STRUCTURE == true
     nota.Atomica = LanciaAtomiche(bp)
+    nota.Esploratore = c.SCOUT == true
 end
 
 -- Tutta la lettura dei segnali sta qui: il comportamento del motore non è ancora verificato in partita.
@@ -156,6 +157,9 @@ end
 local function Totali()
     local t = { IgnotiSuolo = 0, IgnotiAria = 0, Livello = 0, Sperimentali = {}, Atomiche = {} }
     for i = 1, table.getn(CLASSI) do t[CLASSI[i]] = { Massa = 0, Quante = 0, Fidata = 0 } end
+    -- contati anche nella loro classe: chi misura la minaccia li toglie
+    t.Esploratori = {}
+    for _, classe in ipairs({ 'Terra', 'Aria', 'Mare' }) do t.Esploratori[classe] = { Massa = 0, Quante = 0, Fidata = 0 } end
     return t
 end
 
@@ -168,6 +172,12 @@ local function Somma(t, nota)
     voce.Massa = voce.Massa + nota.Massa
     voce.Quante = voce.Quante + 1
     voce.Fidata = voce.Fidata + nota.Massa * Fiducia(nota)
+    local spie = nota.Esploratore and t.Esploratori[nota.Classe]
+    if spie then
+        spie.Massa = spie.Massa + nota.Massa
+        spie.Quante = spie.Quante + 1
+        spie.Fidata = spie.Fidata + nota.Massa * Fiducia(nota)
+    end
     if nota.Livello == 4 then
         table.insert(t.Sperimentali, nota)
     elseif nota.Livello > t.Livello then
