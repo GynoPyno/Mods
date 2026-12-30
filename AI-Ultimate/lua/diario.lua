@@ -11,6 +11,7 @@ Canali = {
     esploratori = true,
     pressione = true,
     bilancio = true,
+    economia = true,
 }
 
 function Scrivi(brain, canale, testo)

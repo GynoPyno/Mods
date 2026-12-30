@@ -20,6 +20,9 @@ function Crea(brain, scelta)
         Spostamento = 25, -- quanto si può allontanare dalla quota uscita
         Emergenza = 10, -- quota dell'economia con la base sotto attacco
         Copertura = 0.5, -- difese che servono per ogni punto di massa che un nemico può mandare
+        GiacimentiVicini = 0.35, -- fronte (0 casa, 1 nemico) entro cui un giacimento libero ferma i potenziamenti
+        AttesaGeneratore = 120, -- secondi entro cui ci si può permettere un generatore o un fabbricatore
+        EnergiaPerGeneratore = 0.5, -- quota dell'energia oltre il fisso che può andare a costruire un generatore
         -- dal primo che si ferma all'ultimo
         FermaEnergia = { 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Aerei', 'Speciali', 'Fabbriche',
             'Unita', 'Ingegneri', 'AereiDifesa', 'Difese', 'Scudi' },

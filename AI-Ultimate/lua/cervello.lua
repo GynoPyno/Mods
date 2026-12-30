@@ -8,6 +8,7 @@ local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
 local Profilo = import('/mods/AI-Ultimate/lua/profilo.lua')
 local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
+local Economia = import('/mods/AI-Ultimate/lua/economia.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -21,6 +22,7 @@ AIBrain = Class(StandardBrain) {
         Profilo.Crea(self, Opzioni.Numero('AIUltimateBilancio'))
         Pressione.Crea(self)
         Bilancio.Crea(self)
+        Economia.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -36,6 +38,7 @@ AIBrain = Class(StandardBrain) {
     OnUnitKilled = function(self, unita, uccisore, tipo, eccesso)
         StandardBrain.OnUnitKilled(self, unita, uccisore, tipo, eccesso)
         if self.Pressione then Pressione.Morta(self, unita) end
+        if self.Economia then Economia.Morta(self, unita) end
     end,
 
     -- FAF la chiama per tutti i giocatori di seguito: un errore qui fermerebbe anche gli altri
@@ -82,6 +85,8 @@ AIBrain = Class(StandardBrain) {
         self.EnergyExcessThread = ForkThread(self.ToggleEnergyExcessUnitsThread, self)
         Diario.Scrivi(self, 'bilancio', string.format('economia=%d militare=%d a_sorte=%s',
             self.Profilo.Economia, 100 - self.Profilo.Economia, self.Profilo.Sorteggiata and 'si' or 'no'))
+        -- l'analisi della mappa può fallire
+        if self.Territorio then Economia.Avvia(self) end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
         end
