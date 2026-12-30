@@ -24,7 +24,7 @@ function Crea(brain, scelta)
         AttesaGeneratore = 120, -- secondi entro cui ci si può permettere un generatore o un fabbricatore
         EnergiaPerGeneratore = 0.5, -- quota dell'energia oltre il fisso che può andare a costruire un generatore
         -- dal primo che si ferma all'ultimo
-        FermaEnergia = { 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Aerei', 'Speciali', 'Fabbriche',
+        FermaEnergia = { 'Estrazione', 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Aerei', 'Speciali', 'Fabbriche',
             'Unita', 'Ingegneri', 'Estrattori', 'AereiDifesa', 'Difese', 'Scudi' },
         FermaMassaScoperta = { 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Speciali', 'Fabbriche',
             'Aerei', 'Unita', 'Ingegneri', 'AereiDifesa', 'Difese' },

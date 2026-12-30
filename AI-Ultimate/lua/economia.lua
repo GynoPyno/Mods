@@ -344,14 +344,8 @@ local function Magazzini(brain, g, unita)
     g.ConMagazzini = lista
 end
 
--- Finché c'è un T1 da potenziare non se ne chiedono di nuovi, ma quelli già chiesti restano: a ogni giacimento preso
--- ripartirebbe da capo l'attesa, e con lei il T3
-local function RichiesteMagazzini(brain, g, nuove)
+local function RichiesteMagazzini(brain, g)
     local e = brain.Economia
-    table.sort(g.ConMagazzini, function(a, b)
-        if a.Fronte ~= b.Fronte then return a.Fronte < b.Fronte end
-        return a.Id < b.Id
-    end)
     for i = 1, table.getn(g.ConMagazzini) do
         local p = g.ConMagazzini[i]
         local voce = e.Magazzini[p.Id]
@@ -360,7 +354,7 @@ local function RichiesteMagazzini(brain, g, nuove)
             local u = voce.InCorso[j].Unita
             if Viva(u) and not Finita(u) and not bersaglio then bersaglio = u end
         end
-        if (voce.Mancano[1] or bersaglio) and (nuove or g.Prima['magazzini:' .. p.Id]) then
+        if voce.Mancano[1] or bersaglio then
             Aggiungi(g, g.Magazzini, {
                 Chiave = 'magazzini:' .. p.Id, Voce = 'Crescita', Lato = 'economia',
                 Blueprint = e.Catalogo.Magazzino, Posizioni = voce.Mancano, Bersaglio = bersaglio, Posto = p,
@@ -431,7 +425,11 @@ local function Potenzia(brain, g, unita)
     local vecchio, nuovo = u:GetBlueprint(), __blueprints[c.Id]
     local tempo, energia, massa = import('/lua/game.lua').GetConstructEconomyModel(u, nuovo.Economy, vecchio.Economy)
     e.Massimo = math.max(1, math.floor(brain.Bilancio.Quota / 100 * brain:GetEconomyIncome('MASS') * 10 / (massa / tempo)))
-    if e.Attesa or table.getn(inCorso) >= e.Massimo or VicinoLibero(brain, g) then return end
+    -- la massa va spesa: a magazzino pieno uno in più, finché non torna a calare
+    local piena = brain:GetEconomyStoredRatio('MASS') >= 0.9
+        and brain:GetEconomyIncome('MASS') > brain:GetEconomyRequested('MASS')
+    if piena then e.Massimo = math.max(e.Massimo, table.getn(inCorso) + 1) end
+    if e.Attesa or table.getn(inCorso) >= e.Massimo or (not piena and VicinoLibero(brain, g)) then return end
     local permesso = Bilancio.Permesso(brain, {
         Voce = 'PotenziaEconomia', Lato = 'economia', Massa = massa / tempo, Energia = energia / tempo,
         Mantenimento = Mantenimento(nuovo) - Mantenimento(vecchio),
@@ -445,7 +443,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Energia e fabbricatori
 
--- Il mantenimento dei nostri edifici accesi e degli scudi spenti dal bilancio, senza i fabbricatori
+-- Il mantenimento dei nostri edifici accesi, e di scudi ed estrattori spenti dal bilancio, senza i fabbricatori
 local function Fisso(brain, unita)
     local totale, contati = 0, {}
     for i = 1, table.getn(unita) do
@@ -459,7 +457,7 @@ local function Fisso(brain, unita)
     local fermi = brain.Bilancio.Fermi
     for i = 1, table.getn(fermi) do
         local u = fermi[i].Unita
-        if fermi[i].Stato == 'Scudo' and Viva(u) and not contati[u] then
+        if (fermi[i].Stato == 'Scudo' or fermi[i].Stato == 'Estrattore') and Viva(u) and not contati[u] then
             contati[u] = true
             totale = totale + Mantenimento(u:GetBlueprint())
         end
@@ -692,8 +690,7 @@ local function Giro(brain)
     Attesa(brain, g) -- prima dei candidati: chi non è partito esce subito
     g.Candidati = Candidati(brain, g)
     Magazzini(brain, g, unita)
-    local primo = g.Candidati[1]
-    RichiesteMagazzini(brain, g, not (primo and primo.Gruppo == 1))
+    RichiesteMagazzini(brain, g)
     Potenzia(brain, g, unita)
 
     g.Entrata = brain:GetEconomyIncome('ENERGY') * 10
@@ -708,8 +705,16 @@ local function Giro(brain)
     local richieste = {}
     local generatore = Generatore(brain, g, unita)
     if generatore then Aggiungi(g, richieste, generatore) end
-    for i = 1, table.getn(g.Estrattori) do table.insert(richieste, g.Estrattori[i]) end
-    for i = 1, table.getn(g.Magazzini) do table.insert(richieste, g.Magazzini[i]) end
+    local suiPosti = {}
+    for i = 1, table.getn(g.Estrattori) do table.insert(suiPosti, g.Estrattori[i]) end
+    for i = 1, table.getn(g.Magazzini) do table.insert(suiPosti, g.Magazzini[i]) end
+    -- i magazzini vicini a casa vengono prima dei giacimenti lontani
+    table.sort(suiPosti, function(a, b)
+        if a.Posto.Distanza ~= b.Posto.Distanza then return a.Posto.Distanza < b.Posto.Distanza end
+        if a.Voce ~= b.Voce then return a.Voce == 'Estrattori' end
+        return a.Posto.Id < b.Posto.Id
+    end)
+    for i = 1, table.getn(suiPosti) do table.insert(richieste, suiPosti[i]) end
     if fabbricatore then Aggiungi(g, richieste, fabbricatore) end
     e.Richieste, e.Dal = richieste, g.Dopo
 end

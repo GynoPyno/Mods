@@ -15,6 +15,7 @@ local CHIESTO_VALE = 50
 
 local PASSO = 0.2 * DURATA_GIRO / 10 -- quote: 0,2 punti al secondo
 local SFUMATURA = math.pow(0.5, GIRI_REALE * DURATA_GIRO / 10 / 60)
+local DIFESA_QUASI_FINITA = 10 -- secondi che le mancano
 
 local TASTO = 'RULEUTC_ShieldToggle'
 local STATI = { 'Enhancing', 'Upgrading', 'Building', 'Repairing' }
@@ -41,17 +42,25 @@ local function Scudo(u)
         and u:GetFractionComplete() >= 1 and u:TestToggleCaps(TASTO)
 end
 
+local function Estrattore(u)
+    local bp = u:GetBlueprint()
+    local c = bp.CategoriesHash
+    return c.STRUCTURE and c.MASSEXTRACTION and u:GetFractionComplete() >= 1
+        and (bp.Economy.MaintenanceConsumptionPerSecondEnergy or 0) > 0
+end
+
 local function StatoDi(u)
     for i = 1, table.getn(STATI) do
         if u:IsUnitState(STATI[i]) then return STATI[i] end
     end
     if Scudo(u) then return 'Scudo' end
+    if Estrattore(u) then return 'Estrattore' end
     return nil
 end
 
--- Il potenziamento del comandante e gli scudi non hanno bersaglio (il motore agli scudi dà la loro bolla)
+-- Il potenziamento del comandante, gli scudi e gli estrattori non hanno bersaglio (il motore agli scudi dà la loro bolla)
 local function BersaglioDi(u, stato)
-    if not stato or stato == 'Scudo' or stato == 'Enhancing' then return nil end
+    if not stato or stato == 'Scudo' or stato == 'Estrattore' or stato == 'Enhancing' then return nil end
     return u:GetFocusUnit()
 end
 
@@ -59,6 +68,7 @@ function Voce(brain, unita)
     local stato = StatoDi(unita)
     if not stato then return nil end
     if stato == 'Scudo' then return 'Scudi', 'militare' end
+    if stato == 'Estrattore' then return 'Estrazione', 'economia' end
     if stato == 'Enhancing' then return 'Speciali', 'militare' end
     local bersaglio = unita:GetFocusUnit()
     if not bersaglio or Morta(bersaglio) or bersaglio:GetFractionComplete() >= 1 then return nil end
@@ -90,7 +100,7 @@ end
 -- Energia e massa al secondo che si risparmiano fermando l'unità
 local function Consumo(u, stato)
     local energia = u:GetConsumptionPerSecondEnergy()
-    if stato == 'Scudo' then return energia, 0 end
+    if stato == 'Scudo' or stato == 'Estrattore' then return energia, 0 end
     local mantenimento = u:GetBlueprint().Economy.MaintenanceConsumptionPerSecondEnergy
     if mantenimento then
         local acceso = u.MaintenanceConsumption
@@ -116,6 +126,7 @@ local function EnergiaBassa(brain) return brain:GetEconomyStoredRatio('ENERGY') 
 function Fermabile(brain, lavoro, risorsa)
     local voce = lavoro.Voce
     if voce == 'Energia' then return false end
+    if voce == 'Estrazione' then return risorsa == 'ENERGY' and brain.Bilancio.MassaDiTroppo end
     if voce == 'Estrattori' then return risorsa == 'ENERGY' and EnergiaBassa(brain) end
     local p = brain.Pressione
     if voce == 'Scudi' then
@@ -161,11 +172,23 @@ local function Mancanza(energia, massa)
 end
 
 local function Accendi(u, stato)
-    if stato == 'Scudo' then u:EnableShield() else u:SetPaused(false) end
+    if stato == 'Scudo' then
+        u:EnableShield()
+    elseif stato == 'Estrattore' then
+        u:OnProductionUnpaused()
+    else
+        u:SetPaused(false)
+    end
 end
 
 local function Spegni(u, stato)
-    if stato == 'Scudo' then u:DisableShield() else u:SetPaused(true) end
+    if stato == 'Scudo' then
+        u:DisableShield()
+    elseif stato == 'Estrattore' then
+        u:OnProductionPaused()
+    else
+        u:SetPaused(true)
+    end
 end
 
 local function Conta(conti, voce)
@@ -190,7 +213,13 @@ local function Pulisci(brain, intoccabili, ripartiti, energia, massa)
         local u = fermo.Unita
         if not Morta(u) then
             local riacceso
-            if fermo.Stato == 'Scudo' then riacceso = u:GetScriptBit(TASTO) else riacceso = not u:IsPaused() end
+            if fermo.Stato == 'Scudo' then
+                riacceso = u:GetScriptBit(TASTO)
+            elseif fermo.Stato == 'Estrattore' then
+                riacceso = u.MaintenanceConsumption ~= false
+            else
+                riacceso = not u:IsPaused()
+            end
             if riacceso then
                 intoccabili[u] = true
             else
@@ -295,9 +324,18 @@ local function Davanti(brain, lista, speso, t)
     end
 end
 
+-- L'energia che manca a una difesa a pochi secondi dalla fine, o nil: quella si finisce, a spese della scorta
+local function QuasiFinita(l)
+    if l.Voce ~= 'Difese' then return nil end
+    local manca = (1 - l.Avanzato) * l.Bersaglio:GetBlueprint().Economy.BuildCostEnergy
+    if manca < DIFESA_QUASI_FINITA * l.Energia then return manca end
+    return nil
+end
+
 -- Restituisce la spesa di energia prevista
 local function PassataEnergia(brain, lavori, t)
     local fisso, fermi, lista, protetti, scudi = t.Richiesta, 0, {}, {}, false
+    local riserva = brain:GetEconomyStored('ENERGY') / 2
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
         if l.Energia > 0 then
@@ -307,7 +345,13 @@ local function PassataEnergia(brain, lavori, t)
             elseif l.Voce == 'Scudi' or l.Voce == 'Difese' then
                 fisso = fisso - l.EnergiaAccesa
                 scudi = scudi or l.Voce == 'Scudi'
-                if not (l.Tenuto or l.SenzaMassa) then table.insert(protetti, l) end
+                local manca = QuasiFinita(l)
+                -- la paga la scorta, quindi non toglie il posto a uno scudo; a energia zero sono già caduti tutti
+                if manca and (manca <= riserva or brain.EnergyDepleted) then
+                    riserva = riserva - manca
+                elseif not (l.Tenuto or l.SenzaMassa) then
+                    table.insert(protetti, l)
+                end
             elseif not (l.Tenuto or l.SenzaMassa) then
                 fermi = fermi + l.Energia - l.EnergiaAccesa
             end
@@ -334,8 +378,8 @@ local function PassataEnergia(brain, lavori, t)
     for i = 1, table.getn(lista) do
         local l = lista[i]
         local tetto = l.Fermo and t.Basso or t.Alto
-        -- uno scudo consuma per sempre: con la sola scorta si riaccenderebbe e spegnerebbe ogni minuto
-        if l.Fermo and l.Voce == 'Scudi' then tetto = math.min(tetto, t.Entrata) end
+        -- scudi ed estrattori consumano per sempre: con la sola scorta si riaccenderebbero e spegnerebbero ogni minuto
+        if l.Fermo and (l.Voce == 'Scudi' or l.Voce == 'Estrazione') then tetto = math.min(tetto, t.Entrata) end
         if speso + l.Energia <= tetto then
             speso = speso + l.Energia
         else
@@ -515,10 +559,8 @@ local function Spese(brain, lavori)
     local b = brain.Bilancio
     b.SpesaEconomia = b.SpesaEconomia * SFUMATURA
     b.SpesaMilitare = b.SpesaMilitare * SFUMATURA
-    b.Crescono = 0
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
-        if l.Voce == 'PotenziaEconomia' or l.Voce == 'Crescita' then b.Crescono = b.Crescono + 1 end
         if not l.Spento then
             if l.Lato == 'economia' then
                 b.SpesaEconomia = b.SpesaEconomia + l.Massa
@@ -531,7 +573,19 @@ local function Spese(brain, lavori)
     b.Reale = totale > 0 and 100 * b.SpesaEconomia / totale or nil
 end
 
+-- Due soglie, perché gli estrattori non si accendano e spengano attorno a una sola
+local function ControllaMassa(brain)
+    local b, attacco = brain.Bilancio, brain.Pressione.Attacco
+    local scorta = brain:GetEconomyStoredRatio('MASS')
+    if scorta >= (attacco and 0.5 or 0.9) then
+        b.MassaDiTroppo = true
+    elseif scorta < (attacco and 0.3 or 0.7) then
+        b.MassaDiTroppo = false
+    end
+end
+
 local function Giro(brain)
+    ControllaMassa(brain)
     local b, p = brain.Bilancio, brain.Pressione
     b.Giri = b.Giri + 1
     Quote(brain)
@@ -598,7 +652,8 @@ end
 local function FermoPerEnergia(brain)
     local fermi = brain.Bilancio.Fermi
     for i = 1, table.getn(fermi) do
-        if fermi[i].Per == 'ENERGY' then return true end
+        -- gli estrattori li spegniamo proprio per far lavorare gli altri
+        if fermi[i].Per == 'ENERGY' and fermi[i].Voce ~= 'Estrazione' then return true end
     end
     return false
 end
@@ -617,6 +672,18 @@ local function InCoda(brain, lavoro)
     return false
 end
 
+-- L'energia che si libera spegnendo gli estrattori, quando la massa è di troppo: per un lavoro nuovo è disponibile
+local function DagliEstrattori(brain)
+    if not brain.Bilancio.MassaDiTroppo then return 0 end
+    local totale = 0
+    local estrattori = brain:GetListOfUnits(categories.STRUCTURE * categories.MASSEXTRACTION, false)
+    for i = 1, table.getn(estrattori) do
+        local u = estrattori[i]
+        if not Morta(u) and StatoDi(u) == 'Estrattore' then totale = totale + u:GetConsumptionPerSecondEnergy() end
+    end
+    return totale
+end
+
 function Permesso(brain, lavoro)
     if not VOCI[lavoro.Voce] then error('Permesso: voce sconosciuta: ' .. tostring(lavoro.Voce)) end
     if not LATI[lavoro.Lato] then error('Permesso: lato sconosciuto: ' .. tostring(lavoro.Lato)) end
@@ -630,7 +697,7 @@ function Permesso(brain, lavoro)
     if voce == 'Difese' and (p.Scoperta or p.Attacco) then return true end
 
     local energia, massa = Tetti(brain, 'ENERGY'), Tetti(brain, 'MASS')
-    if FermoPerEnergia(brain) or energia.Richiesta + lavoro.Energia > energia.Basso
+    if FermoPerEnergia(brain) or energia.Richiesta + lavoro.Energia - DagliEstrattori(brain) > energia.Basso
         or lavoro.Mantenimento > math.max(0, energia.Entrata - energia.Richiesta) then
         return Nega(brain, lavoro)
     end
@@ -642,15 +709,8 @@ function Permesso(brain, lavoro)
     -- la massa manca quasi sempre: da sola non è un motivo per non cominciare, ci pensano le quote
     if InCoda(brain, lavoro) then return false, 'massa' end
     local scorta = brain:GetEconomyStoredRatio('MASS')
-    if scorta >= 0.9 and massa.Entrata > massa.Richiesta then
-        -- prima l'esercito, che qui ha sempre il permesso; la crescita rallenta, un lavoro alla volta, ma non si ferma
-        if cresce then
-            if b.Crescono > 0 then return false, 'avanza' end
-            b.Crescono = 1 -- fino al prossimo conto
-        end
-        return true
-    end
-    -- il turno vale solo se l'altro lato ha qualcosa da cominciare, altrimenti la massa resterebbe in magazzino
+    -- la massa va spesa: con mezzo magazzino tutti possono cominciare. Sotto, il turno vale solo se l'altro lato ha
+    -- qualcosa da fare.
     local tick, altro = GetGameTick(), lavoro.Lato == 'economia' and 'militare' or 'economia'
     b.Chiesto[lavoro.Lato] = tick
     if scorta >= 0.5 or not b.Reale or not b.Chiesto[altro] or tick - b.Chiesto[altro] >= CHIESTO_VALE then
@@ -672,7 +732,7 @@ function Crea(brain)
         Spostato = 0,
         Manca = 'no',
         SpesaEconomia = 0, SpesaMilitare = 0,
-        Crescono = 0, -- lavori di crescita in corso all'ultimo conto
+        MassaDiTroppo = false, -- con la scorta quasi piena gli estrattori si possono spegnere
         Giri = 0,
         Cambiato = 0, -- ultimo tick in cui sono cambiati Scoperta, Attacco o Lontano
     }

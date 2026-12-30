@@ -788,6 +788,7 @@ local CONTRAEREE = { 'ueb2104', 'uab2104', 'urb2104', 'xsb2104' }
 local PASSO_MANI = 10
 local APPENA_ORDINATO = 20 -- l'ordine non ha effetto subito: prima di allora chi lo riceve risulta ancora fermo
 local TROPPO = 900
+local PASSO_INGEGNERE = 1.5 -- distanza al secondo, per concedere il tempo della strada
 local OGNI_CRESCITA = 100
 local SECONDA_ONDATA = 2400
 local TERZA_ONDATA = 4800
@@ -852,7 +853,7 @@ local function Compiti(brain, scena, tick)
                 Scrivi(brain, string.format('crescita fatto chiave=%s secondi=%d', c.Chiave,
                     math.floor((tick - c.Dal) / 10)))
                 mano.Compito = nil
-            elseif c and tick - (c.Lavora or c.Dal) >= TROPPO then
+            elseif c and tick - (c.Lavora or c.Dal + c.Strada) >= TROPPO then
                 IssueClearCommands({ mano.Unita })
                 Scrivi(brain, 'crescita abbandona chiave=' .. c.Chiave)
                 mano.Compito, mano.Abbandonata = nil, c.Chiave
@@ -930,6 +931,8 @@ local function Prendi(brain, scena, mano, r, tick)
     -- per ultimo: chiedere il permesso lascia traccia nel bilancio
     if not Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato)) then return false end
 
+    local da, a = u:GetPosition(), bersaglio and bersaglio:GetPosition() or punti[1]
+    local strada = VDist2(da[1], da[3], a[1], a[3]) / PASSO_INGEGNERE * 10
     if bersaglio then
         IssueRepair({ u }, bersaglio)
         RigaOrdine(brain, mano, r, bersaglio:GetPosition())
@@ -938,7 +941,10 @@ local function Prendi(brain, scena, mano, r, tick)
         IssueBuildMobile({ u }, punti[i], id, {})
         RigaOrdine(brain, mano, r, punti[i])
     end
-    mano.Compito = { Chiave = r.Chiave, Bersaglio = bersaglio, Costruisce = not bersaglio, Punti = punti, Dal = tick }
+    mano.Compito = {
+        Chiave = r.Chiave, Bersaglio = bersaglio, Costruisce = not bersaglio, Punti = punti, Dal = tick,
+        Strada = strada,
+    }
     mano.Abbandonata = nil
     return true
 end
