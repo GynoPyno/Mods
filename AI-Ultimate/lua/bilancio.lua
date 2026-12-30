@@ -10,6 +10,8 @@ local DURATA_GIRO = 5
 local GIRI_REALE = 4
 local BLOCCO = 50
 local OGNI_RIGA = 300
+local NEGATA_VALE = 50
+local CHIESTO_VALE = 50
 
 local PASSO = 0.2 * DURATA_GIRO / 10 -- quote: 0,2 punti al secondo
 local SFUMATURA = math.pow(0.5, GIRI_REALE * DURATA_GIRO / 10 / 60)
@@ -468,7 +470,7 @@ local function Piano(brain, energia, massa)
                     local stato = StatoDi(u)
                     local e, m = Consumo(u, stato) -- prima di fermarla: dopo è zero
                     table.insert(b.Fermi, { Unita = u, Bersaglio = BersaglioDi(u, stato), Stato = stato,
-                        Energia = e, Massa = m, Dal = tick, Voce = l.Voce, Per = per })
+                        Energia = e, Massa = m, Dal = tick, Voce = l.Voce, Lato = l.Lato, Per = per })
                     Spegni(u, stato)
                     Conta(fermati, l.Voce)
                     cause[l.Spento] = true
@@ -508,8 +510,10 @@ local function Spese(brain, lavori)
     local b = brain.Bilancio
     b.SpesaEconomia = b.SpesaEconomia * SFUMATURA
     b.SpesaMilitare = b.SpesaMilitare * SFUMATURA
+    b.Crescono = 0
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
+        if l.Voce == 'PotenziaEconomia' or l.Voce == 'Crescita' then b.Crescono = b.Crescono + 1 end
         if not l.Spento then
             if l.Lato == 'economia' then
                 b.SpesaEconomia = b.SpesaEconomia + l.Massa
@@ -562,6 +566,52 @@ local function Ciclo(brain)
     end
 end
 
+-- Negate è in ordine di tempo e di grandezza decrescente: chi è più piccolo di uno più nuovo non servirà mai
+local function Nega(brain, lavoro)
+    local b, tick = brain.Bilancio, GetGameTick()
+    local quanto = lavoro.Energia + lavoro.Mantenimento
+    local restano = {}
+    for i = 1, table.getn(b.Negate) do
+        local n = b.Negate[i]
+        if tick - n.Dal < NEGATA_VALE and n.Quanto > quanto then table.insert(restano, n) end
+    end
+    table.insert(restano, { Quanto = quanto, Dal = tick })
+    b.Negate = restano
+    return false, 'energia'
+end
+
+-- Il più grande consumo negato per energia negli ultimi 5 secondi: dall'economia l'energia risulta bastare, e
+-- senza questo ricordo nessuno costruirebbe il generatore
+function EnergiaNegata(brain)
+    local negate, tick = brain.Bilancio.Negate, GetGameTick()
+    for i = 1, table.getn(negate) do
+        if tick - negate[i].Dal < NEGATA_VALE then return negate[i].Quanto end
+    end
+    return 0
+end
+
+local function FermoPerEnergia(brain)
+    local fermi = brain.Bilancio.Fermi
+    for i = 1, table.getn(fermi) do
+        if fermi[i].Per == 'ENERGY' then return true end
+    end
+    return false
+end
+
+-- Un lavoro dello stesso lato, importante almeno quanto questo, aspetta già la massa. Uno meno importante non conta:
+-- una torretta in più che aspetta non deve fermare i carri.
+local function InCoda(brain, lavoro)
+    local p, profilo, fermi = brain.Pressione, brain.Profilo, brain.Bilancio.Fermi
+    local voci = (p.Scoperta or p.Attacco) and profilo.FermaMassaScoperta or profilo.FermaMassaCoperta
+    local rango = {}
+    for i = 1, table.getn(voci) do rango[voci[i]] = i end
+    for i = 1, table.getn(fermi) do
+        local f = fermi[i]
+        if f.Per == 'MASS' and f.Lato == lavoro.Lato and rango[f.Voce] >= (rango[lavoro.Voce] or 0) then return true end
+    end
+    return false
+end
+
 function Permesso(brain, lavoro)
     if not VOCI[lavoro.Voce] then error('Permesso: voce sconosciuta: ' .. tostring(lavoro.Voce)) end
     if not LATI[lavoro.Lato] then error('Permesso: lato sconosciuto: ' .. tostring(lavoro.Lato)) end
@@ -575,21 +625,31 @@ function Permesso(brain, lavoro)
     if voce == 'Difese' and (p.Scoperta or p.Attacco) then return true end
 
     local energia, massa = Tetti(brain, 'ENERGY'), Tetti(brain, 'MASS')
-    if Mancanza(energia, massa) ~= 'no' or b.Fermi[1] then return false, 'manca' end
-    if energia.Richiesta + lavoro.Energia > energia.Basso
+    if FermoPerEnergia(brain) or energia.Richiesta + lavoro.Energia > energia.Basso
         or lavoro.Mantenimento > math.max(0, energia.Entrata - energia.Richiesta) then
-        return false, 'energia'
+        return Nega(brain, lavoro)
     end
     local cresce = voce == 'Crescita' or voce == 'PotenziaEconomia'
     if p.Scoperta and (cresce or voce == 'PotenziaMilitare') and massa.Richiesta + lavoro.Massa > massa.Basso then
         return false, 'scoperta'
     end
+    -- la massa manca quasi sempre: da sola non è un motivo per non cominciare, ci pensano le quote
+    if InCoda(brain, lavoro) then return false, 'massa' end
     local scorta = brain:GetEconomyStoredRatio('MASS')
     if scorta >= 0.9 and massa.Entrata > massa.Richiesta then
-        if cresce then return false, 'avanza' end
+        -- prima l'esercito, che qui ha sempre il permesso; la crescita rallenta, un lavoro alla volta, ma non si ferma
+        if cresce then
+            if b.Crescono > 0 then return false, 'avanza' end
+            b.Crescono = 1 -- fino al prossimo conto
+        end
         return true
     end
-    if scorta >= 0.5 or not b.Reale then return true end
+    -- il turno vale solo se l'altro lato ha qualcosa da cominciare, altrimenti la massa resterebbe in magazzino
+    local tick, altro = GetGameTick(), lavoro.Lato == 'economia' and 'militare' or 'economia'
+    b.Chiesto[lavoro.Lato] = tick
+    if scorta >= 0.5 or not b.Reale or not b.Chiesto[altro] or tick - b.Chiesto[altro] >= CHIESTO_VALE then
+        return true
+    end
     local tocca
     if lavoro.Lato == 'economia' then tocca = b.Reale < b.Quota else tocca = b.Reale >= b.Quota end
     if tocca then return true end
@@ -598,12 +658,15 @@ end
 
 function Crea(brain)
     brain.Bilancio = {
-        Fermi = {}, -- { Unita, Bersaglio, Stato, Energia, Massa, Dal, Voce, Per = risorsa che l'ha fermata }
+        Fermi = {}, -- { Unita, Bersaglio, Stato, Energia, Massa, Dal, Voce, Lato, Per = risorsa che l'ha fermata }
+        Negate = {}, -- { Quanto, Dal }: i permessi negati per energia
+        Chiesto = {}, -- per lato, l'ultimo tick in cui poteva cominciare un lavoro, quote a parte
         Quota = brain.Profilo.Economia, -- dell'economia, in punti
         Reale = nil,
         Spostato = 0,
         Manca = 'no',
         SpesaEconomia = 0, SpesaMilitare = 0,
+        Crescono = 0, -- lavori di crescita in corso all'ultimo conto
         Giri = 0,
         Cambiato = 0, -- ultimo tick in cui sono cambiati Scoperta, Attacco o Lontano
     }

@@ -78,6 +78,8 @@ AIBrain = Class(StandardBrain) {
         Diario.Avvia(self, 30)
         Pressione.Avvia(self)
         Bilancio.Avvia(self)
+        -- spegne e riaccende i fabbricatori secondo l'energia: FAF la avvia solo per i giocatori umani
+        self.EnergyExcessThread = ForkThread(self.ToggleEnergyExcessUnitsThread, self)
         Diario.Scrivi(self, 'bilancio', string.format('economia=%d militare=%d a_sorte=%s',
             self.Profilo.Economia, 100 - self.Profilo.Economia, self.Profilo.Sorteggiata and 'si' or 'no'))
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
