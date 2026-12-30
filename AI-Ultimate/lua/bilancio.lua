@@ -252,14 +252,14 @@ local function Raccogli(brain, fermoDi)
     return lavori
 end
 
--- Il più importante per primo: la voce, poi il più avanzato, poi chi consuma meno
-local function Ordina(lista, voci, campo)
+-- Il più importante per primo: la voce, poi il più avanzato, poi chi consuma meno (o di più, con `grossi`)
+local function Ordina(lista, voci, campo, grossi)
     local rango = {}
     for i = 1, table.getn(voci) do rango[voci[i]] = i end
     table.sort(lista, function(a, b)
         if a.Voce ~= b.Voce then return rango[a.Voce] > rango[b.Voce] end
         if a.Avanzato ~= b.Avanzato then return a.Avanzato > b.Avanzato end
-        if a[campo] ~= b[campo] then return a[campo] < b[campo] end
+        if a[campo] ~= b[campo] then return (a[campo] < b[campo]) ~= (grossi == true) end
         return a.Id < b.Id
     end)
 end
@@ -290,19 +290,38 @@ end
 
 -- Restituisce la spesa di energia prevista
 local function PassataEnergia(brain, lavori, t)
-    local fisso, fermi, lista = t.Richiesta, 0, {}
+    local fisso, fermi, lista, protetti, scudi = t.Richiesta, 0, {}, {}, false
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
         if l.Energia > 0 then
             if Fermabile(brain, l, 'ENERGY') then
                 fisso = fisso - l.EnergiaAccesa
-                if not l.Tenuto then table.insert(lista, l) end
-            elseif not l.Tenuto then
+                if not (l.Tenuto or l.SenzaMassa) then table.insert(lista, l) end
+            elseif l.Voce == 'Scudi' or l.Voce == 'Difese' then
+                fisso = fisso - l.EnergiaAccesa
+                scudi = scudi or l.Voce == 'Scudi'
+                if not (l.Tenuto or l.SenzaMassa) then table.insert(protetti, l) end
+            elseif not (l.Tenuto or l.SenzaMassa) then
                 fermi = fermi + l.Energia - l.EnergiaAccesa
             end
         end
     end
     local speso = math.max(0, fisso) + fermi
+
+    -- Scudi e difese protetti vengono prima di tutto il resto, ma non oltre il tetto: a energia zero cadrebbero
+    -- tutti gli scudi insieme, quindi se ne cede uno alla volta. Senza scudi da perdere le difese vanno avanti.
+    -- contro l'artiglieria contano gli scudi grossi: l'ultimo a cedere è quello che consuma di più
+    Ordina(protetti, brain.Profilo.FermaEnergia, 'Energia', brain.Pressione.Lontano)
+    for i = 1, table.getn(protetti) do
+        local l = protetti[i]
+        local tetto = l.Fermo and math.min(t.Alto, t.Entrata) or t.Alto
+        if speso + l.Energia <= tetto or (l.Voce == 'Difese' and not scudi) then
+            speso = speso + l.Energia
+        else
+            l.Spento = 'energia'
+        end
+    end
+
     Ordina(lista, brain.Profilo.FermaEnergia, 'Energia')
     Davanti(brain, lista, speso, t)
     for i = 1, table.getn(lista) do
@@ -320,7 +339,8 @@ local function PassataEnergia(brain, lavori, t)
 end
 
 local function Militare(l) return l.Lato == 'militare' end
-local function Sviluppo(l) return l.Voce == 'Crescita' or l.Voce == 'PotenziaEconomia' end
+-- anche un generatore in costruzione: è già un lavoro dell'economia
+local function Economico(l) return l.Lato == 'economia' end
 
 local function PassataMassa(brain, lavori, t, energia, spesaEnergia)
     local p = brain.Pressione
@@ -332,7 +352,7 @@ local function PassataMassa(brain, lavori, t, energia, spesaEnergia)
         local l = lavori[i]
         if l.Massa > 0 then
             local fermabile = Fermabile(brain, l, 'MASS')
-            if fermabile then fisso = fisso - l.MassaAccesa end
+            if fermabile or l.Spento == 'energia' then fisso = fisso - l.MassaAccesa end
             if l.Spento ~= 'energia' then
                 if fermabile then
                     table.insert(lista, l)
@@ -362,7 +382,7 @@ local function PassataMassa(brain, lavori, t, energia, spesaEnergia)
         for i = 1, table.getn(lista) do
             local l = lista[i]
             if delGruppo(l) then
-                if not l.Tenuto then
+                if not (l.Tenuto or l.SenzaMassa) then
                     scelto = l
                     break
                 end
@@ -378,12 +398,12 @@ local function PassataMassa(brain, lavori, t, energia, spesaEnergia)
         end
     end
     Minimo(Militare)
-    if coperta then Minimo(Sviluppo) end
+    if coperta then Minimo(Economico) end
 
     local function Giro(lato, parte)
         for i = 1, table.getn(lista) do
             local l = lista[i]
-            if not (l.Acceso or l.Tenuto) and (not lato or l.Lato == lato) then
+            if not (l.Acceso or l.Tenuto or l.SenzaMassa) and (not lato or l.Lato == lato) then
                 local tetto = l.Fermo and t.Basso or t.Alto
                 if speso + l.Massa <= tetto and (not parte or spesa[l.Lato] + l.Massa <= tetto * parte / 100) then
                     Prendi(l)
@@ -418,8 +438,22 @@ local function Piano(brain, energia, massa)
         l.Tenuto = l.Fermo and tick - l.Dal < BLOCCO and b.Cambiato <= l.Dal and Fermabile(brain, l, l.Per)
         if l.Tenuto then l.Spento = l.Per == 'ENERGY' and 'energia' or 'massa' end
     end
-    local spesaEnergia = PassataEnergia(brain, lavori, energia)
-    PassataMassa(brain, lavori, massa, energia, spesaEnergia)
+    PassataMassa(brain, lavori, massa, energia, PassataEnergia(brain, lavori, energia))
+    -- chi resta fermo per la massa non usa l'energia che gli era stata contata: si rifà il conto senza di lui
+    local rifai = false
+    for i = 1, table.getn(lavori) do
+        local l = lavori[i]
+        l.SenzaMassa = l.Spento == 'massa'
+        rifai = rifai or (l.SenzaMassa and l.Energia > 0)
+    end
+    if rifai then
+        for i = 1, table.getn(lavori) do
+            local l = lavori[i]
+            l.Acceso = false
+            if not (l.Tenuto or l.SenzaMassa) then l.Spento = nil end
+        end
+        PassataMassa(brain, lavori, massa, energia, PassataEnergia(brain, lavori, energia))
+    end
 
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
