@@ -488,8 +488,8 @@ local function Intero(v) return math.floor(v + 0.5) end
 
 -- Aggiunge a 'presi' dei posti ad anello intorno a un centro (di base la partenza), cominciando da dietro, cioè
 -- dalla parte opposta al centro mappa. Si allarga oltre i 60 gradi solo se lì non ci stanno: contro un bordo la
--- scena gira di lato, invece di schiacciarsi e perdere le distanze.
-local function Posti(brain, raggi, presi, quanti, distanza, centro)
+-- scena gira di lato, invece di schiacciarsi e perdere le distanze. Con un id, solo dove quell'edificio si può costruire.
+local function Posti(brain, raggi, presi, quanti, distanza, centro, id)
     local x, z = brain:GetArmyStartPos()
     local larghezza, altezza = GetMapSize()
     local dietro = math.atan2(z - altezza / 2, x - larghezza / 2)
@@ -509,7 +509,7 @@ local function Posti(brain, raggi, presi, quanti, distanza, centro)
                     -- il margine: un posto a distanza esatta non si perde per l'arrotondamento
                     if libero and VDist2(px, pz, p[1], p[3]) < distanza - 0.001 then libero = false end
                 end
-                if libero then
+                if libero and (not id or brain:CanBuildStructureAt(id, { px, GetSurfaceHeight(px, pz), pz })) then
                     local posto = { px, GetSurfaceHeight(px, pz), pz }
                     table.insert(presi, posto)
                     table.insert(nuovi, posto)
@@ -539,16 +539,21 @@ local function Interruttori(brain)
         mie[u] = true
         return u
     end
-    -- risorse a volontà a ogni passo, così il bilancio non interviene
+    -- magazzini pieni a ogni passo, così il bilancio non interviene. Solo quello che manca: il gioco conta
+    -- come entrata tutto ciò che si regala, e falserebbe la misura della pressione
+    local function Riempi()
+        for _, r in ipairs({ { 'ENERGY', 'Economy_MaxStorage_Energy' }, { 'MASS', 'Economy_MaxStorage_Mass' } }) do
+            local manca = brain:GetArmyStat(r[2], 0).Value - brain:GetEconomyStored(r[1])
+            if manca > 0 then brain:GiveResource(r[1], manca) end
+        end
+    end
     local function Aspetta(tick)
-        brain:GiveResource('ENERGY', 100000)
-        brain:GiveResource('MASS', 100000)
+        Riempi()
         WaitTicks(tick + 1)
     end
 
     local function Misura()
-        brain:GiveResource('ENERGY', 100000)
-        brain:GiveResource('MASS', 100000)
+        Riempi()
         local fabbrica = Crea('ueb0101', posti[1])
         local ingegnere = Crea('uel0105', posti[2])
         Crea('ueb1301', posti[3])
@@ -665,7 +670,10 @@ local function Cantiere(brain)
     WaitTicks(1001)
     local raggi = { 40, 51, 30, 60, 35, 46, 56 }
     local presi = {}
-    local posti = Posti(brain, raggi, presi, 15, 10)
+    -- il più grande per primo, dove si può costruire: nella prova del 30/12/2026 era finito dove non si poteva
+    local grande = Posti(brain, raggi, presi, 1, 10, nil, 'ueb1301')[1]
+    local posti = Posti(brain, raggi, presi, 14, 10)
+    table.insert(posti, 12, grande)
     -- gli ingegneri nascono accanto al loro lavoro: camminando non misurerebbero niente
     local function Accanto(meta) return Posti(brain, { 8, 10, 12 }, presi, 1, 5, meta)[1] end
     local mani = { Accanto(posti[9]), Accanto(posti[11]), Accanto(posti[12]), Accanto(posti[13]), Accanto(posti[13]) }
