@@ -7,6 +7,7 @@ local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
 local Profilo = import('/mods/AI-Ultimate/lua/profilo.lua')
 local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
+local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -19,6 +20,7 @@ AIBrain = Class(StandardBrain) {
         self.AIUltimate = true
         Profilo.Crea(self, Opzioni.Numero('AIUltimateBilancio'))
         Pressione.Crea(self)
+        Bilancio.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -75,6 +77,7 @@ AIBrain = Class(StandardBrain) {
             Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'), GetArmyUnitCap(self.Army)))
         Diario.Avvia(self, 30)
         Pressione.Avvia(self)
+        Bilancio.Avvia(self)
         Diario.Scrivi(self, 'bilancio', string.format('economia=%d militare=%d a_sorte=%s',
             self.Profilo.Economia, 100 - self.Profilo.Economia, self.Profilo.Sorteggiata and 'si' or 'no'))
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
