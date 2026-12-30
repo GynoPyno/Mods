@@ -741,6 +741,9 @@ local function Cantiere(brain)
                     break
                 end
             end
+            -- via anche chi costruisce quello grosso: da solo prende l'energia di uno scudo e mezzo, e nella prova
+            -- del 30/12/2026 ha fatto spegnere tutti e due gli scudi
+            if not Persa(perGeneratore) then perGeneratore:Destroy() end
             Scrivi(brain, 'cantiere generatore tolto')
         elseif giro == 50 then
             Crea('ueb1201', posti[14])
