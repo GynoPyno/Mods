@@ -522,7 +522,7 @@ local function Analizza()
     local largoMappa, altoMappa = ScenarioInfo.size[1], ScenarioInfo.size[2]
     local passo = math.max(1, math.max(largoMappa, altoMappa) / 256)
     local largo, alto = math.floor(largoMappa / passo), math.floor(altoMappa / passo)
-    local raggio = Raggio or math.max(80, math.max(largoMappa, altoMappa) / 16)
+    local raggio = Raggio or math.max(60, math.max(largoMappa, altoMappa) * 3 / 64) -- 96 su una 40x40
 
     local g = CreaGriglia(G, passo, largo, alto)
     Collega(g)
