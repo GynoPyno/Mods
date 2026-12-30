@@ -169,6 +169,189 @@ local function Carri(brain)
     end
 end
 
+-- Vista, radar e morte di un'unità nemica: che cosa dice davvero il motore.
+local METODI = {
+    { 'visto_ora', 'IsSeenNow' }, { 'visto_mai', 'IsSeenEver' }, { 'radar', 'IsOnRadar' },
+    { 'omni', 'IsOnOmni' }, { 'forse_morto', 'IsMaybeDead' },
+}
+
+local function Nemico(brain)
+    for i = 1, table.getn(ArmyBrains) do
+        if IsEnemy(brain.Army, i) and not ArmyIsCivilian(i) then return i end
+    end
+    return nil
+end
+
+-- La zona di terra libera più vicina a casa, ma abbastanza lontana da non avere nostre unità
+local function Posto(brain)
+    if not brain.Territorio then return nil end
+    local centro, minima = nil, nil
+    for id = 1, table.getn(brain.Mappa.Zone) do
+        local zona, voce = brain.Mappa.Zone[id], brain.Territorio.Zone[id]
+        if zona.Strato == 'Terra' and zona.Spazio >= 12 and voce.DaCasa == 'terra' and not voce.Partenza
+            and voce.Distanza >= 120 and (not minima or voce.Distanza < minima) then
+            centro, minima = zona.Centro, voce.Distanza
+        end
+    end
+    return centro
+end
+
+local function Segnali(brain)
+    WaitTicks(80)
+    local nemico = Nemico(brain)
+    if not nemico then
+        Scrivi(brain, 'segnali nessun nemico')
+        return
+    end
+    local C = Posto(brain)
+    if not C then
+        Scrivi(brain, 'segnali nessun posto')
+        return
+    end
+
+    local inizio
+    local avvisi = {}
+    local diPrima = brain.OnIntelChange
+    brain.OnIntelChange = function(self, segnale, tipo, valore)
+        -- morta l'unità, GetSource non la dà più: la si riconosce dal segnale
+        table.insert(avvisi, { unita = segnale:GetSource() or false, segnale = segnale, tipo = tipo, valore = valore, tick = GetGameTick() })
+        return diPrima(self, segnale, tipo, valore)
+    end
+
+    local create = {}
+    local function Crea(id, armata, dx, dz)
+        local x, z = C[1] + dx, C[3] + dz
+        local unita = CreateUnitHPR(id, armata, x, GetSurfaceHeight(x, z), z, 0, 0, 0)
+        table.insert(create, unita)
+        return unita
+    end
+    -- immobile: l'IA nemica gli darebbe ordini e lo porterebbe via
+    local function Esploratore(dx, dz)
+        local unita = Crea('url0101', nemico, dx, dz)
+        unita:SetImmobile(true)
+        return unita
+    end
+    -- un'unità può essere già morta per conto suo
+    local function Distruggi(unita)
+        if not unita:BeenDestroyed() then unita:Destroy() end
+    end
+    local function Uccidi(unita)
+        if not unita:BeenDestroyed() then unita:Kill() end
+    end
+
+    local ultimi = {} -- l'ultimo segnale ottenuto di ogni unità
+    local function Riga(passo, nome, unita)
+        -- '!' = avviso arrivato senza unità; di_nessuno = quelli che nemmeno dal segnale si sa di chi sono
+        local elenco, diNessuno = {}, 0
+        for _, a in ipairs(avvisi) do
+            local sua = a.unita == unita
+            if not a.unita then
+                local trovata = false
+                for altra, segnale in ultimi do
+                    if segnale == a.segnale then
+                        trovata = true
+                        sua = altra == unita
+                    end
+                end
+                if not trovata then diNessuno = diNessuno + 1 end
+            end
+            if sua then
+                table.insert(elenco, a.tipo .. (a.valore and '+' or '-') .. (a.tick - inizio) .. (a.unita and '' or '!'))
+            end
+        end
+        local distrutta = unita:BeenDestroyed()
+        local segnale
+        if distrutta then
+            segnale = ultimi[unita]
+        else
+            segnale = unita:GetBlip(brain.Army)
+            if segnale then ultimi[unita] = segnale end
+        end
+        local sparito = '-'
+        if segnale then sparito = segnale:BeenDestroyed() end
+        local campi = {}
+        for _, voce in ipairs(METODI) do
+            local valore = '-'
+            if segnale and not sparito then
+                local riuscito, risposta = pcall(function() return segnale[voce[2]](segnale, brain.Army) end)
+                valore = riuscito and tostring(risposta) or 'errore'
+            end
+            table.insert(campi, voce[1] .. '=' .. valore)
+        end
+        Scrivi(brain, string.format('segnali passo=%s unita=%s avvisi=%s di_nessuno=%d segnale=%s %s sparito=%s distrutta=%s appunto=%s',
+            passo, nome, elenco[1] and table.concat(elenco, ',') or 'nessuno', diNessuno, segnale and 'si' or 'no',
+            table.concat(campi, ' '), tostring(sparito), tostring(distrutta),
+            brain.Memoria.PerUnita[unita] and 'si' or 'no'))
+    end
+
+    -- gli avvisi possono arrivare già mentre si crea o si distrugge: si azzera prima
+    local function Inizia()
+        inizio = GetGameTick()
+        avvisi = {}
+    end
+
+    Inizia()
+    local edificio = Crea('ueb1101', nemico, 0, 0)
+    local mobile = Esploratore(4, 0)
+    local usati = { [edificio.EntityId] = true, [mobile.EntityId] = true }
+    WaitTicks(20)
+    Riga('nascita', 'edificio', edificio)
+    Riga('nascita', 'mobile', mobile)
+
+    Inizia()
+    local occhio = Crea('url0101', brain.Army, 10, 0)
+    WaitTicks(30)
+    Riga('vista', 'edificio', edificio)
+    Riga('vista', 'mobile', mobile)
+
+    Inizia()
+    Distruggi(occhio)
+    WaitTicks(30)
+    Riga('perse', 'edificio', edificio)
+    Riga('perse', 'mobile', mobile)
+
+    Inizia()
+    local nuovo = Esploratore(0, 4)
+    usati[nuovo.EntityId] = true
+    occhio = Crea('url0101', brain.Army, 36, 0)
+    WaitTicks(30)
+    Riga('radar', 'edificio', edificio)
+    Riga('radar', 'mobile', mobile)
+    Riga('radar', 'nuovo', nuovo)
+
+    Inizia()
+    Uccidi(mobile)
+    WaitTicks(30)
+    Riga('morte_radar', 'mobile', mobile)
+
+    Inizia()
+    Distruggi(occhio)
+    WaitTicks(30)
+    Riga('perse_ancora', 'edificio', edificio)
+    Riga('perse_ancora', 'nuovo', nuovo)
+
+    Inizia()
+    Uccidi(edificio)
+    Uccidi(nuovo)
+    WaitTicks(100)
+    Riga('morte_lontano', 'edificio', edificio)
+    Riga('morte_lontano', 'nuovo', nuovo)
+
+    Inizia()
+    occhio = Crea('url0101', brain.Army, 10, 0)
+    WaitTicks(30)
+    Riga('ritorno', 'edificio', edificio)
+    Riga('ritorno', 'nuovo', nuovo)
+
+    local altro = Crea('ueb1101', nemico, 0, 8)
+    WaitTicks(10)
+    Scrivi(brain, 'segnali passo=numeri riusato=' .. (usati[altro.EntityId] and 'si' or 'no'))
+
+    for _, unita in ipairs(create) do Distruggi(unita) end
+    brain.OnIntelChange = nil
+    Scrivi(brain, 'segnali fine')
+end
+
 function Avvia(brain)
     local inizio = GetGameTick()
     Diario.Canali.prova = true
@@ -178,4 +361,5 @@ function Avvia(brain)
     brain:ForkThread(Tetto)
     brain:ForkThread(Depositi)
     brain:ForkThread(Carri)
+    brain:ForkThread(Segnali)
 end

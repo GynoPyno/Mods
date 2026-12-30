@@ -4,6 +4,7 @@ local StandardBrain = import('/lua/aibrain.lua').AIBrain
 local Opzioni = import('/mods/AI-Ultimate/lua/opzioni.lua')
 local Bonus = import('/mods/AI-Ultimate/lua/bonus.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
+local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -12,11 +13,18 @@ AIBrain = Class(StandardBrain) {
 
     OnCreateAI = function(self, planName)
         StandardBrain.OnCreateAI(self, planName)
+        Memoria.Crea(self)
         self.AIUltimate = true
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
         self.CheatEnabled = true
+    end,
+
+    OnIntelChange = function(self, segnale, tipo, valore)
+        -- prima il brain di base: scatti di FAF e disturbatori
+        StandardBrain.OnIntelChange(self, segnale, tipo, valore)
+        if self.Memoria then Memoria.Avviso(self, segnale, tipo, valore) end
     end,
 
     -- FAF la chiama per tutti i giocatori di seguito: un errore qui fermerebbe anche gli altri
@@ -46,6 +54,8 @@ AIBrain = Class(StandardBrain) {
         self.Territorio = Territorio.Prepara(self)
         Diario.Scrivi(self, 'mappa', string.format('territorio %s secondi=%.2f',
             self.Territorio.Riassunto, GetSystemTimeSecondsOnlyForProfileUse() - inizio))
+        import('/mods/AI-Ultimate/lua/vista.lua').Crea(self, self.Mappa)
+        Memoria.Avvia(self)
     end,
 
     Avvio = function(self)
