@@ -53,7 +53,7 @@ function Crea(brain)
     local fazione = FAZIONI[brain:GetFactionIndex()]
     if not fazione then error('catalogo: fazione sconosciuta: ' .. tostring(brain:GetFactionIndex())) end
     local catalogo = { Generatori = {}, Idrocarburi = {}, Fabbricatori = {} }
-    local estrattore, magazzino = nil, nil
+    local estrattore, magazzino, scorta = nil, nil, nil
     for id, bp in __blueprints do
         local c = type(id) == 'string' and bp.CategoriesHash
         if c and c.STRUCTURE and c[fazione] and not c.EXPERIMENTAL and DaIngegnere(c) then
@@ -79,14 +79,20 @@ function Crea(brain)
             if c.MASSSTORAGE and c.TECH1 and not c.ENERGYSTORAGE and SuTerra(Strati(bp)) then
                 magazzino = MenoCaro(magazzino, id, bp)
             end
+            if c.ENERGYSTORAGE and c.TECH1 and not c.MASSSTORAGE and (economia.StorageEnergy or 0) > 0 and SuTerra(Strati(bp)) then
+                scorta = MenoCaro(scorta, id, bp)
+            end
         end
     end
     if not estrattore then error('catalogo: nessun estrattore per ' .. fazione) end
     if not magazzino then error('catalogo: nessun magazzino di massa per ' .. fazione) end
+    if not scorta then error('catalogo: nessun magazzino di energia per ' .. fazione) end
+    scorta.Tiene = __blueprints[scorta.Id].Economy.StorageEnergy
     if not catalogo.Generatori[1] then error('catalogo: nessun generatore per ' .. fazione) end
     table.sort(catalogo.Generatori, PerResa)
     table.sort(catalogo.Idrocarburi, PerResa)
     table.sort(catalogo.Fabbricatori, PerResa)
     catalogo.Estrattore, catalogo.Magazzino = estrattore.Id, magazzino.Id
+    catalogo.MagazzinoEnergia = scorta
     return catalogo
 end

@@ -20,6 +20,9 @@ local NESSUNO_VA = 1200
 local ABBANDONATO = 600
 local SERVE_ANCORA = 100
 local CONTROLLO_MAGAZZINI = 50
+local SCORTA_SECONDI = 60 -- di consumo di energia che i magazzini devono tenere
+local SCORTA_URGENTE = 15 -- sotto, i magazzini di energia passano davanti ai giacimenti
+local SCORTE_INSIEME = 3
 
 local SUL_POSTO = 2
 local SUL_PUNTO = 0.5
@@ -493,7 +496,8 @@ end
 -- `strada`: quanto è lontano il posto
 local function Tempo(brain, g, voce, strada)
     local massa = brain:GetEconomyIncome('MASS') * 10
-    local libera = brain.Profilo.EnergiaPerGeneratore * (g.Entrata - g.Fisso)
+    -- quello che avanza davvero, dopo tutto il resto, si può usare per intero
+    local libera = math.max(brain.Profilo.EnergiaPerGeneratore * (g.Entrata - g.Fisso), g.Entrata - g.Domanda)
     if massa <= 0 or libera <= 0 then return MAI end
     return math.max((voce.Massa - brain:GetEconomyStored('MASS')) / massa, voce.Energia / libera)
         + (strada or 0) / VELOCITA_INGEGNERE
@@ -552,13 +556,15 @@ local function Abbandonato(brain, g, u)
     return g.Tick - cantieri[u].Tick >= ABBANDONATO
 end
 
--- L'edificio non sperimentale di quella categoria in costruzione: il più avanzato, poi il più vecchio
-local function InCostruzione(brain, g, unita, categoria)
+-- L'edificio non sperimentale di quella categoria in costruzione: il più avanzato, poi il più vecchio.
+-- Con `id` solo quelli di quel blueprint; `escluso` non si guarda.
+local function InCostruzione(brain, g, unita, categoria, id, escluso)
     local scelto, avanzato = nil, nil
     for i = 1, table.getn(unita) do
         local u = unita[i]
         local c = Categorie(u)
         if c.STRUCTURE and c[categoria] and not c.EXPERIMENTAL and not Finita(u)
+            and u ~= escluso and (not id or u:GetUnitId() == id)
             -- il bilancio può tenere fermo un fabbricatore, un generatore mai
             and not (categoria == 'ENERGYPRODUCTION' and Abbandonato(brain, g, u)) then
             local quanto = u:GetFractionComplete()
@@ -571,9 +577,10 @@ local function InCostruzione(brain, g, unita, categoria)
     return scelto
 end
 
-local function Generatore(brain, g, unita)
+-- `riservato`: il cantiere che è già della richiesta piccola
+local function Generatore(brain, g, unita, riservato)
     local e = brain.Economia
-    local iniziato = InCostruzione(brain, g, unita, 'ENERGYPRODUCTION')
+    local iniziato = InCostruzione(brain, g, unita, 'ENERGYPRODUCTION', nil, riservato)
     if iniziato then
         e.Scelta, e.Annunciata, e.ServeFino = nil, nil, 0 -- finito questo si guarda da capo se ne serve un altro
         local posto = PostoDi(brain, iniziato:GetPosition(), 'idro')
@@ -613,6 +620,72 @@ local function Generatore(brain, g, unita)
         Posizione = scelta.Posto and scelta.Posto.Posizione, Posto = scelta.Posto,
         Forza = Forza(brain, g, scelta.Id),
     }
+end
+
+-- Un T1 in più si fa se la massa avanza e non abbiamo ancora un generatore finito di livello 2 o più
+local function ServePiccolo(brain, unita)
+    if not Bilancio.Conto(brain, 'MASS').Avanza then return false end
+    for i = 1, table.getn(unita) do
+        local c = Categorie(unita[i])
+        if c.STRUCTURE and c.ENERGYPRODUCTION and Livello(c) >= 2 and Finita(unita[i]) then return false end
+    end
+    return true
+end
+
+-- La richiesta del generatore e quella del piccolo, ognuna con il suo cantiere
+local function Generatori(brain, g, unita)
+    if ServePiccolo(brain, unita) then
+        local id = brain.Economia.Catalogo.Generatori[1].Id
+        local cantiere = InCostruzione(brain, g, unita, 'ENERGYPRODUCTION', id)
+        local r = Generatore(brain, g, unita, cantiere)
+        if r then
+            brain.Economia.CantierePiccolo = cantiere
+            return r, {
+                Chiave = 'generatore:piccolo', Voce = 'Energia', Lato = 'economia', Blueprint = id,
+                Bersaglio = cantiere, Forza = Forza(brain, g, id),
+            }
+        end
+    end
+    -- senza il piccolo un T1 rimasto a metà va comunque finito
+    brain.Economia.CantierePiccolo = nil
+    return Generatore(brain, g, unita)
+end
+
+-- I magazzini di energia: conta quanto tengono, non quanti sono, così valgono anche quelli potenziati da una mod
+local function Scorte(brain, g, unita, conGeneratore)
+    local e = brain.Economia
+    local magazzino = e.Catalogo.MagazzinoEnergia
+    -- prima del primo giro del bilancio la media non c'è ancora
+    local consumo = brain.Bilancio.Consumo or brain:GetEconomyRequested('ENERGY') * 10
+    local capienza = Bilancio.Conto(brain, 'ENERGY').Capienza
+    e.Tiene, e.Minuto = capienza, SCORTA_SECONDI * consumo
+
+    local cantieri = {}
+    for i = 1, table.getn(unita) do
+        local u = unita[i]
+        if u:GetUnitId() == magazzino.Id and not Finita(u) then table.insert(cantieri, u) end
+    end
+    table.sort(cantieri, function(a, b) return tonumber(a.EntityId) < tonumber(b.EntityId) end)
+
+    -- Prima l'energia che entra, poi quella da tenere. Ma quando l'economia cresce un generatore serve quasi sempre:
+    -- con pochi secondi di scorta se ne fa comunque uno alla volta.
+    local urgente = capienza < SCORTA_URGENTE * consumo
+    local mancano, insieme = 0, conGeneratore and 1 or SCORTE_INSIEME
+    if capienza > 0 and (urgente or not conGeneratore) then
+        mancano = e.Minuto - capienza - magazzino.Tiene * table.getn(cantieri)
+    end
+    local lista = {}
+    for i = 1, math.max(insieme, math.min(SCORTE_INSIEME, table.getn(cantieri))) do
+        local bersaglio = cantieri[i]
+        if bersaglio or mancano > 0 then
+            if not bersaglio then mancano = mancano - magazzino.Tiene end
+            Aggiungi(g, lista, {
+                Chiave = 'energia:' .. i, Voce = 'Crescita', Lato = 'economia', Blueprint = magazzino.Id,
+                Bersaglio = bersaglio,
+            })
+        end
+    end
+    return lista, urgente
 end
 
 local function NienteAltro(brain, g)
@@ -698,15 +771,22 @@ local function Giro(brain)
     g.Entrata = brain:GetEconomyIncome('ENERGY') * 10
     g.Fisso = Fisso(brain, unita)
     local domanda = Domanda(brain, unita)
+    g.Domanda = domanda
     local fabbricatore, inPiu = Fabbricatore(brain, g, unita, domanda)
-    e.Entrata, e.Fisso, e.Domanda, e.Grosso = g.Entrata, g.Fisso, domanda + inPiu, Grosso(unita)
+    g.Domanda = domanda + inPiu
+    e.Entrata, e.Fisso, e.Domanda, e.Grosso = g.Entrata, g.Fisso, g.Domanda, Grosso(unita)
+    -- finito il T1 in più si guarda da capo, come per l'altro: il bisogno di prima non tiene aperta la richiesta
+    local t1 = e.CantierePiccolo
+    if t1 and (not Viva(t1) or Finita(t1)) then e.ServeFino, e.CantierePiccolo = 0, nil end
     if e.Entrata < e.Domanda * MARGINE_ENERGIA or e.Entrata - e.Grosso < e.Fisso then
         e.ServeFino = g.Tick + SERVE_ANCORA
     end
 
     local richieste = {}
-    local generatore = Generatore(brain, g, unita)
+    local generatore, piccolo = Generatori(brain, g, unita)
     if generatore then Aggiungi(g, richieste, generatore) end
+    if piccolo then Aggiungi(g, richieste, piccolo) end
+    local scorte, urgenti = Scorte(brain, g, unita, generatore ~= nil)
     local suiPosti = {}
     for i = 1, table.getn(g.Estrattori) do table.insert(suiPosti, g.Estrattori[i]) end
     for i = 1, table.getn(g.Magazzini) do table.insert(suiPosti, g.Magazzini[i]) end
@@ -716,6 +796,12 @@ local function Giro(brain)
         if a.Voce ~= b.Voce then return a.Voce == 'Estrattori' end
         return a.Posto.Id < b.Posto.Id
     end)
+    -- i magazzini di energia: quasi senza scorta subito dopo i generatori, altrimenti dopo ciò che sta vicino a casa
+    local prima = 1
+    if not urgenti then
+        while suiPosti[prima] and suiPosti[prima].Posto.Fronte <= brain.Profilo.GiacimentiVicini do prima = prima + 1 end
+    end
+    for i = 1, table.getn(scorte) do table.insert(suiPosti, prima + i - 1, scorte[i]) end
     for i = 1, table.getn(suiPosti) do table.insert(richieste, suiPosti[i]) end
     if fabbricatore then Aggiungi(g, richieste, fabbricatore) end
     e.Richieste, e.Dal = richieste, g.Dopo
@@ -769,10 +855,10 @@ local function Riferisci(brain)
     local livelli = Estratti(brain)
     local fatti, fattibili = ContaPunti(brain)
     Diario.Scrivi(brain, 'economia', string.format(
-        'estrattori=%d/%d/%d liberi=%d pericolosi=%d potenzia=%d/%d magazzini=%d/%d energia=%d serve=%d fisso=%d grosso=%d richieste=%d prima=%s',
+        'estrattori=%d/%d/%d liberi=%d pericolosi=%d potenzia=%d/%d magazzini=%d/%d energia=%d serve=%d fisso=%d grosso=%d richieste=%d prima=%s tiene=%d minuto=%d',
         livelli[1], livelli[2], livelli[3], liberi, pericolosi, table.getn(e.Potenziano), e.Massimo, fatti, fattibili,
         Intero(e.Entrata), Intero(e.Domanda), Intero(e.Fisso), Intero(e.Grosso), table.getn(e.Richieste),
-        e.Richieste[1] and e.Richieste[1].Blueprint or '-'))
+        e.Richieste[1] and e.Richieste[1].Blueprint or '-', Intero(e.Tiene), Intero(e.Minuto)))
 end
 
 local function Ciclo(brain)
@@ -801,8 +887,10 @@ function Crea(brain)
         Scelta = nil, -- { Id, Posto, Tick, Dal }: il generatore chiesto
         Annunciata = nil,
         ServeFino = 0, -- fino a questo tick la richiesta di un generatore resta aperta
+        CantierePiccolo = nil, -- il T1 a metà della richiesta del piccolo
         Cantieri = {}, -- [generatore a metà] = { Quanto, Tick }: quando è avanzato l'ultima volta
         Entrata = 0, Fisso = 0, Domanda = 0, Grosso = 0,
+        Tiene = 0, Minuto = 0, -- capienza di energia e quella che servirebbe
     }
 end
 
@@ -829,7 +917,7 @@ function Avvia(brain)
     end
     local k = e.Catalogo
     Diario.Scrivi(brain, 'economia', string.format(
-        'catalogo estrattore=%s magazzino=%s generatori=%s idrocarburi=%s fabbricatori=%s',
-        k.Estrattore, k.Magazzino, Ids(k.Generatori), Ids(k.Idrocarburi), Ids(k.Fabbricatori)))
+        'catalogo estrattore=%s magazzino=%s generatori=%s idrocarburi=%s fabbricatori=%s magazzino_energia=%s',
+        k.Estrattore, k.Magazzino, Ids(k.Generatori), Ids(k.Idrocarburi), Ids(k.Fabbricatori), k.MagazzinoEnergia.Id))
     brain:ForkThread(Ciclo)
 end

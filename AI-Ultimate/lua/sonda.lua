@@ -793,6 +793,7 @@ local OGNI_CRESCITA = 100
 local SECONDA_ONDATA = 2400
 local TERZA_ONDATA = 4800
 local FINE_CRESCITA = 9000
+local RAGGIO_AIUTI = 80
 
 -- Le posizioni di edifici e giacimenti si riservano tutte subito: nessun generatore le prende prima della loro ondata
 local function Scena(brain)
@@ -864,24 +865,50 @@ local function Compiti(brain, scena, tick)
     scena.Mani = vive
 end
 
--- Su un generatore si va in più d'uno fino a Forza, ma a costruirlo uno solo; il resto è di una mano sola
-local function Occupata(scena, mano, r, bersaglio)
-    local somma = 0
-    for i = 1, table.getn(scena.Mani) do
-        local c = scena.Mani[i].Compito
-        if c and c.Chiave == r.Chiave then
-            if r.Chiave ~= 'generatore' then return true end
-            if not bersaglio then
-                if c.Costruisce then return true end
-            elseif c.Costruisce or c.Bersaglio == bersaglio then
-                somma = somma + scena.Mani[i].Unita:GetBuildRate()
-            end
+local function Generatore(chiave) return chiave == 'generatore' or chiave == 'generatore:piccolo' end
+
+-- Le chiavi si spostano mentre si lavora (un cantiere passa al piccolo, l'energia:2 diventa la prima): chi ha già un
+-- cantiere davanti conta per la richiesta che lo ha come bersaglio, gli altri per la chiave con cui sono partiti
+local function Conta(brain, mano, r, bersaglio)
+    local c = mano.Compito
+    if not c then return false end
+    -- appena richiamata può avere ancora davanti quello che ha lasciato
+    local davanti = mano.Unita:GetFocusUnit()
+    if not davanti or davanti == c.Lasciato or Persa(davanti) then davanti = c.Bersaglio end
+    if davanti and not Persa(davanti) then
+        local richieste = brain.Economia.Richieste
+        for i = 1, table.getn(richieste) do
+            if richieste[i].Bersaglio == davanti then return richieste[i].Chiave == r.Chiave end
         end
     end
-    return somma > 0 and somma + mano.Unita:GetBuildRate() > r.Forza
+    if c.Chiave ~= r.Chiave then return false end
+    if not Generatore(r.Chiave) then return true end
+    return c.Costruisce or (bersaglio ~= nil and c.Bersaglio == bersaglio)
+end
+
+-- La velocità di chi è già su quella richiesta
+local function Sopra(brain, scena, r, bersaglio)
+    local somma = 0
+    for i = 1, table.getn(scena.Mani) do
+        local mano = scena.Mani[i]
+        if Conta(brain, mano, r, bersaglio) then somma = somma + mano.Unita:GetBuildRate() end
+    end
+    return somma
+end
+
+-- Su un generatore si va in più d'uno fino a Forza, ma a costruirlo uno solo; il resto è di una mano sola
+local function Occupata(brain, scena, mano, r, bersaglio)
+    local somma = Sopra(brain, scena, r, bersaglio)
+    if somma == 0 then return false end
+    if not Generatore(r.Chiave) or not bersaglio then return true end
+    return somma + mano.Unita:GetBuildRate() > r.Forza
 end
 
 local function PostoLibero(brain, scena, id)
+    -- i magazzini di energia stanno su raggi loro e stretti, così non prendono il posto ai generatori
+    local raggi, distanza = { 20, 25, 30, 35, 40, 45, 50 }, 8
+    local c = __blueprints[id].CategoriesHash
+    if c.ENERGYSTORAGE and not c.MASSSTORAGE then raggi, distanza = { 56, 60, 64, 68 }, 4 end
     local presi = {}
     for i = 1, table.getn(scena.Presi) do presi[i] = scena.Presi[i] end
     for i = 1, table.getn(scena.Mani) do
@@ -891,7 +918,7 @@ local function PostoLibero(brain, scena, id)
         end
     end
     -- Posti dà errore se non c'è spazio, e a metà prova ucciderebbe il thread
-    local riuscito, nuovi = pcall(Posti, brain, { 20, 25, 30, 35, 40, 45, 50 }, presi, 1, 8, nil, id)
+    local riuscito, nuovi = pcall(Posti, brain, raggi, presi, 1, distanza, nil, id)
     if not riuscito then
         if not scena.SenzaPosto[id] then
             scena.SenzaPosto[id] = true
@@ -916,7 +943,7 @@ local function Prendi(brain, scena, mano, r, tick)
         if not r.Posizioni then return false end
         bersaglio = nil
     end
-    if Occupata(scena, mano, r, bersaglio) then return false end
+    if Occupata(brain, scena, mano, r, bersaglio) then return false end
 
     local voluti = r.Posizioni
     if not voluti then
@@ -933,6 +960,13 @@ local function Prendi(brain, scena, mano, r, tick)
 
     local da, a = u:GetPosition(), bersaglio and bersaglio:GetPosition() or punti[1]
     local strada = VDist2(da[1], da[3], a[1], a[3]) / PASSO_INGEGNERE * 10
+    -- chi viene richiamato lascia il lavoro solo adesso che è certo di prendere l'altro
+    local lasciato = nil
+    if mano.Compito then
+        lasciato = u:GetFocusUnit()
+        IssueClearCommands({ u })
+        Scrivi(brain, 'crescita richiamata chiave=' .. mano.Compito.Chiave)
+    end
     if bersaglio then
         IssueRepair({ u }, bersaglio)
         RigaOrdine(brain, mano, r, bersaglio:GetPosition())
@@ -942,11 +976,57 @@ local function Prendi(brain, scena, mano, r, tick)
         RigaOrdine(brain, mano, r, punti[i])
     end
     mano.Compito = {
-        Chiave = r.Chiave, Bersaglio = bersaglio, Costruisce = not bersaglio, Punti = punti, Dal = tick,
-        Strada = strada,
+        Chiave = r.Chiave, Voce = r.Voce, Bersaglio = bersaglio, Costruisce = not bersaglio, Punti = punti,
+        Dal = tick, Strada = strada, Lasciato = lasciato,
     }
     mano.Abbandonata = nil
     return true
+end
+
+-- Il generatore va alla mano più vicina, anche richiamandola dalla crescita; chi ha un estrattore non si tocca.
+-- A cantiere aperto gli aiuti entrano uno per passaggio, e solo da vicino.
+local function Generatori(brain, scena, tick)
+    local richieste = brain.Economia.Richieste
+    for i = 1, table.getn(richieste) do
+        local r = richieste[i]
+        if Generatore(r.Chiave) then
+            local bersaglio = r.Bersaglio
+            if bersaglio and (Persa(bersaglio) or bersaglio:GetFractionComplete() >= 1) then bersaglio = nil end
+            local avviato = Sopra(brain, scena, r, bersaglio) > 0
+            if bersaglio or not avviato then
+                local dove = r.Posizione or (bersaglio and bersaglio:GetPosition())
+                if not dove then
+                    local x, z = brain:GetArmyStartPos()
+                    dove = { x, 0, z }
+                end
+                local vicine = {}
+                for j = 1, table.getn(scena.Mani) do
+                    local mano = scena.Mani[j]
+                    local c = mano.Compito
+                    local disponibile
+                    if c then
+                        disponibile = c.Voce == 'Crescita'
+                    else
+                        disponibile = mano.Unita:IsIdleState() and mano.Abbandonata ~= r.Chiave
+                    end
+                    if disponibile then
+                        local p = mano.Unita:GetPosition()
+                        local d = VDist2(p[1], p[3], dove[1], dove[3])
+                        if not avviato or d <= RAGGIO_AIUTI then
+                            table.insert(vicine, { Mano = mano, Distanza = d, Ordine = j })
+                        end
+                    end
+                end
+                table.sort(vicine, function(a, b)
+                    if a.Distanza ~= b.Distanza then return a.Distanza < b.Distanza end
+                    return a.Ordine < b.Ordine
+                end)
+                for j = 1, table.getn(vicine) do
+                    if Prendi(brain, scena, vicine[j].Mano, r, tick) then break end
+                end
+            end
+        end
+    end
 end
 
 local function Assegna(brain, scena, tick)
@@ -1065,6 +1145,7 @@ function Crescita(brain)
             Ingegneri(brain, scena, 3, 2)
         end
         Compiti(brain, scena, tick)
+        Generatori(brain, scena, tick)
         Assegna(brain, scena, tick)
         Produci(brain, scena, tick)
         GuardaMagazzini(brain, scena)
