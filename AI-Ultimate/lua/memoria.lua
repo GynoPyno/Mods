@@ -263,3 +263,5 @@ end
 function Avvia(brain)
     brain:ForkThread(Ciclo)
 end
+
+function ClasseDi(c) return Classe(c) end

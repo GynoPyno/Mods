@@ -5,6 +5,8 @@ local Opzioni = import('/mods/AI-Ultimate/lua/opzioni.lua')
 local Bonus = import('/mods/AI-Ultimate/lua/bonus.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
+local Profilo = import('/mods/AI-Ultimate/lua/profilo.lua')
+local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -15,6 +17,8 @@ AIBrain = Class(StandardBrain) {
         StandardBrain.OnCreateAI(self, planName)
         Memoria.Crea(self)
         self.AIUltimate = true
+        Profilo.Crea(self, Opzioni.Numero('AIUltimateBilancio'))
+        Pressione.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -25,6 +29,11 @@ AIBrain = Class(StandardBrain) {
         -- prima il brain di base: scatti di FAF e disturbatori
         StandardBrain.OnIntelChange(self, segnale, tipo, valore)
         if self.Memoria then Memoria.Avviso(self, segnale, tipo, valore) end
+    end,
+
+    OnUnitKilled = function(self, unita, uccisore, tipo, eccesso)
+        StandardBrain.OnUnitKilled(self, unita, uccisore, tipo, eccesso)
+        if self.Pressione then Pressione.Morta(self, unita) end
     end,
 
     -- FAF la chiama per tutti i giocatori di seguito: un errore qui fermerebbe anche gli altri
@@ -65,6 +74,9 @@ AIBrain = Class(StandardBrain) {
         Diario.Scrivi(self, 'avvio', string.format('risorse=x%.1f costruzione=x%.1f unita_massime=%d',
             Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'), GetArmyUnitCap(self.Army)))
         Diario.Avvia(self, 30)
+        Pressione.Avvia(self)
+        Diario.Scrivi(self, 'bilancio', string.format('economia=%d militare=%d a_sorte=%s',
+            self.Profilo.Economia, 100 - self.Profilo.Economia, self.Profilo.Sorteggiata and 'si' or 'no'))
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
         end

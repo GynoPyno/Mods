@@ -9,6 +9,8 @@ Canali = {
     mappa = true,
     memoria = true,
     esploratori = true,
+    pressione = true,
+    bilancio = true,
 }
 
 function Scrivi(brain, canale, testo)
