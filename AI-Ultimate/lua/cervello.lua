@@ -89,6 +89,8 @@ AIBrain = Class(StandardBrain) {
         if self.Territorio then Economia.Avvia(self) end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
+        elseif ScenarioInfo.Options.AIUltimateSonda == 'economia' then
+            import('/mods/AI-Ultimate/lua/sonda.lua').AvviaEconomia(self)
         end
     end,
 }

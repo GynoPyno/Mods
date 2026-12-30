@@ -2,6 +2,7 @@
 -- Parte solo nelle partite di prova. Ogni misura ha il suo thread, così se una muore le altre continuano.
 
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
+local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 
 local CARRI = { 'uel0201', 'ual0201', 'url0107', 'xsl0201' }
 
@@ -771,4 +772,309 @@ function Avvia(brain)
     brain:ForkThread(Viaggio, 'aria')
     brain:ForkThread(Interruttori)
     brain:ForkThread(Cantiere)
+end
+
+-- Scena di prova dell'economia (T05.3): chi costruisce davvero arriva col topic 6, qui bastano mani comandate a vista.
+local INGEGNERI = {
+    { 'uel0105', 'ual0105', 'url0105', 'xsl0105' },
+    { 'uel0208', 'ual0208', 'url0208', 'xsl0208' },
+    { 'uel0309', 'ual0309', 'url0309', 'xsl0309' },
+}
+local FABBRICHE = { 'ueb0101', 'uab0101', 'urb0101', 'xsb0101' }
+local TORRETTE = { 'ueb2101', 'uab2101', 'urb2101', 'xsb2101' }
+local CONTRAEREE = { 'ueb2104', 'uab2104', 'urb2104', 'xsb2104' }
+
+-- tempi in tick
+local PASSO_MANI = 10
+local APPENA_ORDINATO = 20 -- l'ordine non ha effetto subito: prima di allora chi lo riceve risulta ancora fermo
+local TROPPO = 900
+local OGNI_CRESCITA = 100
+local SECONDA_ONDATA = 2400
+local TERZA_ONDATA = 4800
+local FINE_CRESCITA = 9000
+
+-- Le posizioni di edifici e giacimenti si riservano tutte subito: nessun generatore le prende prima della loro ondata
+local function Scena(brain)
+    local scena = {
+        Mani = {}, Fabbriche = {}, Presi = {}, Magazzini = {},
+        SenzaPosto = {}, Carri = 0, Permesso = '-', Blackout = 0,
+    }
+    local giacimenti = brain.Economia.Posti
+    for i = 1, table.getn(giacimenti) do table.insert(scena.Presi, giacimenti[i].Posizione) end
+    local fazione = brain:GetFactionIndex()
+    local raggi = { 40, 51, 30, 60, 35, 46, 56 }
+    scena.PostiFabbriche = Posti(brain, raggi, scena.Presi, 2, 10, nil, FABBRICHE[fazione])
+    scena.PostiTorrette = Posti(brain, raggi, scena.Presi, 8, 10, nil, TORRETTE[fazione])
+    scena.PostiContraeree = Posti(brain, raggi, scena.Presi, 2, 10, nil, CONTRAEREE[fazione])
+    local comandante = brain:GetListOfUnits(categories.COMMAND, false)[1]
+    if comandante then table.insert(scena.Mani, { Unita = comandante }) end
+    return scena
+end
+
+local function Ingegneri(brain, scena, livello, quanti)
+    local presi = {}
+    for i = 1, table.getn(scena.Presi) do presi[i] = scena.Presi[i] end
+    local posti = Posti(brain, { 12, 16, 20 }, presi, quanti, 4)
+    for i = 1, quanti do
+        table.insert(scena.Mani, { Unita = CreaIn(brain, INGEGNERI[livello][brain:GetFactionIndex()], posti[i]) })
+    end
+end
+
+local function Fabbrica(brain, scena, quale)
+    local id = FABBRICHE[brain:GetFactionIndex()]
+    table.insert(scena.Fabbriche, { Unita = CreaIn(brain, id, scena.PostiFabbriche[quale]) })
+end
+
+local function Torrette(brain, scena, da, a)
+    local id = TORRETTE[brain:GetFactionIndex()]
+    for i = da, a do CreaIn(brain, id, scena.PostiTorrette[i]) end
+end
+
+local function Consumi(costruttore, id, voce, lato)
+    local economia = __blueprints[id].Economy
+    local tempo, energia, massa = import('/lua/game.lua').GetConstructEconomyModel(costruttore, economia)
+    return {
+        Voce = voce, Lato = lato, Massa = massa / tempo, Energia = energia / tempo,
+        Mantenimento = economia.MaintenanceConsumptionPerSecondEnergy or 0,
+    }
+end
+
+-- Chiude o abbandona i compiti di tutte le mani prima di assegnarne di nuovi
+local function Compiti(brain, scena, tick)
+    local vive = {}
+    for i = 1, table.getn(scena.Mani) do
+        local mano = scena.Mani[i]
+        if not Persa(mano.Unita) then
+            local c = mano.Compito
+            -- un generatore T3 con un solo ingegnere richiede minuti: conta il tempo passato senza costruire
+            if c and (mano.Unita:IsUnitState('Building') or mano.Unita:IsUnitState('Repairing')) then c.Lavora = tick end
+            if c and tick - c.Dal >= APPENA_ORDINATO and mano.Unita:IsIdleState() then
+                Scrivi(brain, string.format('crescita fatto chiave=%s secondi=%d', c.Chiave,
+                    math.floor((tick - c.Dal) / 10)))
+                mano.Compito = nil
+            elseif c and tick - (c.Lavora or c.Dal) >= TROPPO then
+                IssueClearCommands({ mano.Unita })
+                Scrivi(brain, 'crescita abbandona chiave=' .. c.Chiave)
+                mano.Compito, mano.Abbandonata = nil, c.Chiave
+            end
+            table.insert(vive, mano)
+        end
+    end
+    scena.Mani = vive
+end
+
+-- Su un generatore si va in più d'uno fino a Forza, ma a costruirlo uno solo; il resto è di una mano sola
+local function Occupata(scena, mano, r, bersaglio)
+    local somma = 0
+    for i = 1, table.getn(scena.Mani) do
+        local c = scena.Mani[i].Compito
+        if c and c.Chiave == r.Chiave then
+            if r.Chiave ~= 'generatore' then return true end
+            if not bersaglio then
+                if c.Costruisce then return true end
+            elseif c.Costruisce or c.Bersaglio == bersaglio then
+                somma = somma + scena.Mani[i].Unita:GetBuildRate()
+            end
+        end
+    end
+    return somma > 0 and somma + mano.Unita:GetBuildRate() > r.Forza
+end
+
+local function PostoLibero(brain, scena, id)
+    local presi = {}
+    for i = 1, table.getn(scena.Presi) do presi[i] = scena.Presi[i] end
+    for i = 1, table.getn(scena.Mani) do
+        local c = scena.Mani[i].Compito
+        if c then
+            for j = 1, table.getn(c.Punti) do table.insert(presi, c.Punti[j]) end
+        end
+    end
+    -- Posti dà errore se non c'è spazio, e a metà prova ucciderebbe il thread
+    local riuscito, nuovi = pcall(Posti, brain, { 20, 25, 30, 35, 40, 45, 50 }, presi, 1, 8, nil, id)
+    if not riuscito then
+        if not scena.SenzaPosto[id] then
+            scena.SenzaPosto[id] = true
+            Scrivi(brain, string.format('crescita senza posto cosa=%s errore=%s', id, tostring(nuovi)))
+        end
+        return nil
+    end
+    return nuovi[1]
+end
+
+local function RigaOrdine(brain, mano, r, punto)
+    Scrivi(brain, string.format('crescita ordine chi=%s cosa=%s chiave=%s x=%d z=%d', mano.Unita:GetUnitId(),
+        r.Blueprint, r.Chiave, Intero(punto[1]), Intero(punto[3])))
+end
+
+-- Vero se la mano ha preso la richiesta. L'economia può essere vecchia di qualche secondo: si ricontrolla tutto.
+local function Prendi(brain, scena, mano, r, tick)
+    local u, id = mano.Unita, r.Blueprint
+    if not u:CanBuild(id) then return false end
+    local bersaglio = r.Bersaglio
+    if bersaglio and (Persa(bersaglio) or bersaglio:GetFractionComplete() >= 1) then
+        if not r.Posizioni then return false end
+        bersaglio = nil
+    end
+    if Occupata(scena, mano, r, bersaglio) then return false end
+
+    local voluti = r.Posizioni
+    if not voluti then
+        voluti = {}
+        if not bersaglio then voluti[1] = r.Posizione or PostoLibero(brain, scena, id) end
+    end
+    local punti = {}
+    for i = 1, table.getn(voluti) do
+        if brain:CanBuildStructureAt(id, voluti[i]) then table.insert(punti, voluti[i]) end
+    end
+    if not bersaglio and not punti[1] then return false end
+    -- per ultimo: chiedere il permesso lascia traccia nel bilancio
+    if r.Voce == 'Crescita' and not Bilancio.Permesso(brain, Consumi(u, id, r.Voce, r.Lato)) then return false end
+
+    if bersaglio then
+        IssueRepair({ u }, bersaglio)
+        RigaOrdine(brain, mano, r, bersaglio:GetPosition())
+    end
+    for i = 1, table.getn(punti) do
+        IssueBuildMobile({ u }, punti[i], id, {})
+        RigaOrdine(brain, mano, r, punti[i])
+    end
+    mano.Compito = { Chiave = r.Chiave, Bersaglio = bersaglio, Costruisce = not bersaglio, Punti = punti, Dal = tick }
+    mano.Abbandonata = nil
+    return true
+end
+
+local function Assegna(brain, scena, tick)
+    local richieste = brain.Economia.Richieste
+    for i = 1, table.getn(scena.Mani) do
+        local mano = scena.Mani[i]
+        if not mano.Compito and mano.Unita:IsIdleState() then
+            -- quella appena abbandonata per ultima, altrimenti la riprenderebbe all'infinito
+            local ultima = nil
+            for j = 1, table.getn(richieste) do
+                local r = richieste[j]
+                if r.Chiave == mano.Abbandonata then
+                    ultima = r
+                elseif Prendi(brain, scena, mano, r, tick) then
+                    break
+                end
+            end
+            if not mano.Compito and ultima then Prendi(brain, scena, mano, ultima, tick) end
+        end
+    end
+end
+
+local function Produci(brain, scena, tick)
+    local carro = CARRI[brain:GetFactionIndex()]
+    for i = 1, table.getn(scena.Fabbriche) do
+        local f = scena.Fabbriche[i]
+        if not Persa(f.Unita) and (not f.Dal or tick - f.Dal >= APPENA_ORDINATO) and f.Unita:IsIdleState() then
+            if f.Dal then
+                scena.Carri = scena.Carri + 1
+                f.Dal = nil
+            end
+            local si, motivo = Bilancio.Permesso(brain, Consumi(f.Unita, carro, 'Unita', 'militare'))
+            scena.Permesso = si and 'si' or motivo
+            if si then
+                IssueBuildFactory({ f.Unita }, carro, 1)
+                f.Dal = tick
+            end
+        end
+    end
+end
+
+local function GuardaMagazzini(brain, scena)
+    local e = brain.Economia
+    for i = 1, table.getn(e.Posti) do
+        local p = e.Posti[i]
+        local voce = e.Magazzini[p.Id]
+        if voce and p.Livello >= 2 and p.Livello <= 3 and p.Unita and not Persa(p.Unita) then
+            local quanti = table.getn(voce.Fatti)
+            if quanti ~= (scena.Magazzini[p.Id] or 0) then
+                scena.Magazzini[p.Id] = quanti
+                Scrivi(brain, string.format('crescita magazzini posto=%d livello=%d quanti=%d massa=%.3f', p.Id,
+                    p.Livello, quanti, p.Unita:GetProductionPerSecondMass()))
+            end
+        end
+    end
+end
+
+local function RigaCrescita(brain, scena, tick)
+    local livelli = { 0, 0, 0 }
+    local estrattori = brain:GetListOfUnits(categories.STRUCTURE * categories.MASSEXTRACTION, false)
+    for i = 1, table.getn(estrattori) do
+        local u = estrattori[i]
+        if not Persa(u) and u:GetFractionComplete() >= 1 then
+            local c = u:GetBlueprint().CategoriesHash
+            local livello = c.TECH1 and 1 or c.TECH2 and 2 or c.TECH3 and 3
+            if livello then livelli[livello] = livelli[livello] + 1 end
+        end
+    end
+    local vive, lavorano = 0, 0
+    for i = 1, table.getn(scena.Mani) do
+        local mano = scena.Mani[i]
+        if not Persa(mano.Unita) then
+            vive = vive + 1
+            if mano.Compito then lavorano = lavorano + 1 end
+        end
+    end
+    local function AlSecondo(nome)
+        return Intero(brain:GetEconomyIncome(nome) * 10), Intero(brain:GetEconomyRequested(nome) * 10)
+    end
+    local massa, chiestaMassa = AlSecondo('MASS')
+    local energia, chiestaEnergia = AlSecondo('ENERGY')
+    Scrivi(brain, string.format('crescita t=%d massa=%d/%d scorta=%d energia=%d/%d scorta=%d blackout=%d '
+        .. 'estrattori=%d/%d/%d carri=%d mani=%d/%d permesso_carro=%s', math.floor(tick / 10), massa, chiestaMassa,
+        Intero(brain:GetEconomyStored('MASS')), energia, chiestaEnergia, Intero(brain:GetEconomyStored('ENERGY')),
+        scena.Blackout, livelli[1], livelli[2], livelli[3], scena.Carri, lavorano, vive, scena.Permesso))
+end
+
+function Crescita(brain)
+    WaitTicks(51)
+    local scena = Scena(brain)
+    Ingegneri(brain, scena, 1, 4)
+    Fabbrica(brain, scena, 1)
+    Torrette(brain, scena, 1, 4)
+    local contraerea = CONTRAEREE[brain:GetFactionIndex()]
+    for i = 1, 2 do CreaIn(brain, contraerea, scena.PostiContraeree[i]) end
+
+    local prima = brain.EnergyDepleted
+    local filo = brain:ForkThread(function()
+        while true do
+            WaitTicks(1)
+            if brain.EnergyDepleted and not prima then scena.Blackout = scena.Blackout + 1 end
+            prima = brain.EnergyDepleted
+        end
+    end)
+
+    local riga, ondata = OGNI_CRESCITA, 1
+    while true do
+        local tick = GetGameTick()
+        if ondata == 1 and tick >= SECONDA_ONDATA then
+            ondata = 2
+            Ingegneri(brain, scena, 2, 2)
+            Fabbrica(brain, scena, 2)
+            Torrette(brain, scena, 5, 8)
+        elseif ondata == 2 and tick >= TERZA_ONDATA then
+            ondata = 3
+            Ingegneri(brain, scena, 3, 2)
+        end
+        Compiti(brain, scena, tick)
+        Assegna(brain, scena, tick)
+        Produci(brain, scena, tick)
+        GuardaMagazzini(brain, scena)
+        if tick >= riga then
+            RigaCrescita(brain, scena, tick)
+            riga = riga + OGNI_CRESCITA
+        end
+        if tick >= FINE_CRESCITA then break end
+        -- WaitTicks(n) aspetta n - 1 tick
+        WaitTicks(PASSO_MANI + 1)
+    end
+    KillThread(filo)
+    Scrivi(brain, string.format('crescita fine blackout=%d', scena.Blackout))
+end
+
+function AvviaEconomia(brain)
+    Diario.Canali.prova = true
+    brain:ForkThread(Crescita)
 end
