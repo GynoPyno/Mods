@@ -53,7 +53,7 @@ local function NuovaVoce(unita)
     return {
         Unita = unita, Mezzo = vola and 'aria' or 'terra', Vista = vista,
         Velocita = velocita, Piena = velocita, Scarica = false, Strato = strato,
-        Missione = nil, Ordine = 0, Raduno = nil,
+        Missione = nil, Ordine = 0, Raduno = nil, Arrivata = false,
     }
 end
 
@@ -214,6 +214,21 @@ local function VaiAlGiro(brain, missione, strada)
     missione.Scade = Scadenza(lunga)
 end
 
+-- Quanto dista dal centro il cerchio dei punti di raduno
+local function Cerchio(zona) return math.sqrt(zona.Area / math.pi) + FUORI_ZONA end
+
+-- Chi cade prima di arrivare dentro il cerchio non dice niente della contraerea di quella zona
+local function SegnaArrivi(brain, missione)
+    local zona = brain.Mappa.Zone[missione.Zona]
+    for i = 1, table.getn(missione.Voci) do
+        local voce = missione.Voci[i]
+        if not voce.Arrivata then
+            local p = voce.Unita:GetPosition()
+            voce.Arrivata = VDist2(p[1], p[3], zona.Centro[1], zona.Centro[3]) <= Cerchio(zona)
+        end
+    end
+end
+
 -- Punti su mezzo cerchio rivolto verso casa: arrivano insieme e da lati diversi
 local function VaiAlRaduno(brain, missione)
     local zona = brain.Mappa.Zone[missione.Zona]
@@ -221,7 +236,7 @@ local function VaiAlRaduno(brain, missione)
     local cx, cz = zona.Centro[1], zona.Centro[3]
     local hx, hz = brain:GetArmyStartPos()
     local casa = math.atan2(hz - cz, hx - cx)
-    local raggio = math.sqrt(zona.Area / math.pi) + FUORI_ZONA
+    local raggio = Cerchio(zona)
     local quanti = table.getn(missione.Voci)
     local lunga = 0
     for i = 1, quanti do
@@ -257,6 +272,8 @@ local function Chiudi(brain, missione)
         stato.Richieste[missione.Zona] = nil
     elseif missione.Morti > 0 then
         esito = 'persa'
+        -- caduti per strada: ci si riprova più tardi, da un'altra posizione
+        if aria and missione.Vicini == 0 then zona.Rinvio.aria = tick + RINVIO end
     elseif missione.Scaduta then
         esito = 'scaduta'
         zona.Rinvio[missione.Mezzo] = tick + RINVIO
@@ -265,13 +282,13 @@ local function Chiudi(brain, missione)
     Togli(stato.Missioni, missione)
     if esito == 'interrotta' then return end
     Diario.Scrivi(brain, 'esploratori', string.format(
-        'missione zona=%d mezzo=%s esito=%s mandati=%d morti=%d finiti=%d durata=%d eta=%d/%d',
-        missione.Zona, missione.Mezzo, esito, missione.Mandati, missione.Morti, missione.Finiti,
+        'missione zona=%d mezzo=%s esito=%s mandati=%d morti=%d vicini=%d finiti=%d durata=%d eta=%d/%d',
+        missione.Zona, missione.Mezzo, esito, missione.Mandati, missione.Morti, missione.Vicini, missione.Finiti,
         math.floor((tick - missione.Inizio) / 10), math.floor(missione.Eta), math.floor(Guardata(brain, missione.Zona).Eta)))
     if not aria then return end
     if esito == 'vista' then
         Conferma(zona)
-    elseif esito == 'persa' and missione.Mandati >= zona.Livello then
+    elseif esito == 'persa' and missione.Vicini > 0 and missione.Mandati >= zona.Livello then
         -- con meno aerei del necessario la perdita non prova niente
         Sali(brain, missione.Zona)
     end
@@ -286,7 +303,10 @@ local function AggiornaVoci(brain)
         local morta = unita:BeenDestroyed() or unita.Dead
         if morta or unita.Incarico ~= nil then
             if voce.Missione then
-                if morta then voce.Missione.Morti = voce.Missione.Morti + 1 end
+                if morta then
+                    voce.Missione.Morti = voce.Missione.Morti + 1
+                    if voce.Arrivata then voce.Missione.Vicini = voce.Missione.Vicini + 1 end
+                end
                 Lascia(voce)
             end
             stato.PerUnita[unita] = nil
@@ -330,7 +350,7 @@ end
 local function AlRaduno(voce)
     if voce.Raduno then
         local p = voce.Unita:GetPosition()
-        if VDist2(p[1], p[3], voce.Raduno[1], voce.Raduno[3]) <= voce.Vista then voce.Raduno = nil end
+        if VDist2(p[1], p[3], voce.Raduno[1], voce.Raduno[3]) <= voce.Vista then voce.Raduno, voce.Arrivata = nil, true end
     end
     return not voce.Raduno
 end
@@ -346,6 +366,7 @@ local function MandaAvanti(brain)
     for i = 1, table.getn(copia) do
         local m = copia[i]
         local scaduta = GetGameTick() >= m.Scade
+        SegnaArrivi(brain, m)
         if m.Fase == 'raduno' then
             local tutti = true
             for j = 1, table.getn(m.Voci) do
@@ -512,10 +533,14 @@ local function Parti(brain, voce, id, strada)
     local n = table.getn(squadra)
     local missione = {
         Zona = id, Mezzo = voce.Mezzo, Voci = squadra, Fase = 'giro',
-        Mandati = n, Morti = 0, Finiti = 0,
+        Mandati = n, Morti = 0, Vicini = 0, Finiti = 0,
         Inizio = GetGameTick(), Scade = 0, Eta = Guardata(brain, id).Eta,
     }
-    for i = 1, n do squadra[i].Missione = missione end
+    for i = 1, n do
+        squadra[i].Missione = missione
+        squadra[i].Arrivata = false
+    end
+    SegnaArrivi(brain, missione)
     table.insert(brain.Esploratori.Missioni, missione)
     if voce.Mezzo == 'terra' then
         VaiAlGiro(brain, missione, strada)
