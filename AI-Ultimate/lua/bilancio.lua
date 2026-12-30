@@ -64,7 +64,10 @@ function Voce(brain, unita)
     local c = bersaglio:GetBlueprint().CategoriesHash
     local classe = Memoria.ClasseDi(c)
     local lato = classe == 'Economia' and 'economia' or 'militare'
-    if (c.EXPERIMENTAL and not c.MASSEXTRACTION)
+    -- gli scudi antiatomici delle mod sono EXPERIMENTAL, ma sono difese
+    if c.STRUCTURE and c.SHIELD and c.DEFENSE and not (c.STRATEGIC or c.FACTORY or c.ENERGYPRODUCTION) then
+        if stato ~= 'Upgrading' then return 'Difese', lato end
+    elseif (c.EXPERIMENTAL and not c.MASSEXTRACTION)
         or (c.STRUCTURE and c.STRATEGIC and not c.ANTIMISSILE and not c.TACTICALMISSILEPLATFORM) then
         return 'Speciali', lato
     end
@@ -261,6 +264,30 @@ local function Ordina(lista, voci, campo)
     end)
 end
 
+-- Con la base tranquilla un lavoro militare passa davanti anche agli scudi che si possono spegnere (nessuno, se
+-- possono colpirla da lontano): l'esercito si riduce, non si azzera. Un'unità di terra o di mare se c'è, altrimenti il lavoro che consuma meno.
+-- Solo se basta spegnere uno scudo, e con le sole entrate: con la scorta lo scambio andrebbe avanti e indietro.
+local function Davanti(brain, lista, speso, t)
+    if brain.Pressione.Attacco then return end
+    local scelto, scudi, grosso = nil, 0, 0
+    for i = 1, table.getn(lista) do
+        local l = lista[i]
+        if l.Voce == 'Scudi' then
+            scudi = scudi + l.Energia
+            grosso = math.max(grosso, l.Energia)
+        elseif l.Lato == 'militare' then
+            local prima = scelto and lista[scelto]
+            local unita, primaUnita = l.Voce == 'Unita', prima and prima.Voce == 'Unita'
+            if not prima or (unita and not primaUnita) or (unita == primaUnita and l.Energia < prima.Energia) then
+                scelto = i
+            end
+        end
+    end
+    if scelto and speso + lista[scelto].Energia + scudi - grosso <= math.min(t.Alto, t.Entrata) then
+        table.insert(lista, 1, table.remove(lista, scelto))
+    end
+end
+
 -- Restituisce la spesa di energia prevista
 local function PassataEnergia(brain, lavori, t)
     local fisso, fermi, lista = t.Richiesta, 0, {}
@@ -277,6 +304,7 @@ local function PassataEnergia(brain, lavori, t)
     end
     local speso = math.max(0, fisso) + fermi
     Ordina(lista, brain.Profilo.FermaEnergia, 'Energia')
+    Davanti(brain, lista, speso, t)
     for i = 1, table.getn(lista) do
         local l = lista[i]
         local tetto = l.Fermo and t.Basso or t.Alto
