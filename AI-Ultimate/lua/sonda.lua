@@ -836,7 +836,7 @@ local function Consumi(costruttore, id, voce, lato)
     local tempo, energia, massa = import('/lua/game.lua').GetConstructEconomyModel(costruttore, economia)
     return {
         Voce = voce, Lato = lato, Massa = massa / tempo, Energia = energia / tempo,
-        Mantenimento = economia.MaintenanceConsumptionPerSecondEnergy or 0,
+        Mantenimento = economia.MaintenanceConsumptionPerSecondEnergy or 0, Costo = massa,
     }
 end
 

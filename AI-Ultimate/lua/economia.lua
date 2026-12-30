@@ -424,15 +424,17 @@ local function Potenzia(brain, g, unita)
     local u = c.Unita
     local vecchio, nuovo = u:GetBlueprint(), __blueprints[c.Id]
     local tempo, energia, massa = import('/lua/game.lua').GetConstructEconomyModel(u, nuovo.Economy, vecchio.Economy)
-    e.Massimo = math.max(1, math.floor(brain.Bilancio.Quota / 100 * brain:GetEconomyIncome('MASS') * 10 / (massa / tempo)))
-    -- la massa va spesa: a magazzino pieno uno in più, finché non torna a calare
-    local piena = brain:GetEconomyStoredRatio('MASS') >= 0.9
-        and brain:GetEconomyIncome('MASS') > brain:GetEconomyRequested('MASS')
-    if piena then e.Massimo = math.max(e.Massimo, table.getn(inCorso) + 1) end
-    if e.Attesa or table.getn(inCorso) >= e.Massimo or (not piena and VicinoLibero(brain, g)) then return end
+    local uno = massa / tempo
+    local m = Bilancio.Conto(brain, 'MASS')
+    e.Massimo = math.max(1, math.floor(brain.Bilancio.Quota / 100 * m.Nuovo / uno))
+    -- la massa che avanza va spesa: qui la quota non limita
+    if m.Avanza then
+        e.Massimo = math.max(e.Massimo, table.getn(inCorso) + math.max(1, math.floor((m.Nuovo - m.Richiesta) / uno)))
+    end
+    if e.Attesa or table.getn(inCorso) >= e.Massimo or (not m.Avanza and VicinoLibero(brain, g)) then return end
     local permesso = Bilancio.Permesso(brain, {
         Voce = 'PotenziaEconomia', Lato = 'economia', Massa = massa / tempo, Energia = energia / tempo,
-        Mantenimento = Mantenimento(nuovo) - Mantenimento(vecchio),
+        Mantenimento = Mantenimento(nuovo) - Mantenimento(vecchio), Costo = massa,
     })
     if not permesso then return end
     IssueUpgrade({ u }, c.Id)
