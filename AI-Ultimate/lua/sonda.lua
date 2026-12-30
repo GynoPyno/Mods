@@ -481,6 +481,269 @@ local function Viaggio(brain, mezzo)
     Scrivi(brain, string.format('viaggio mezzo=%s fine', mezzo))
 end
 
+-- Scena di prova del bilancio (T04.3). Le unità sono UEF per tutte le fazioni.
+local function Persa(u) return u:BeenDestroyed() or u.Dead end
+local function SiNo(v) return v and 'si' or 'no' end
+local function Intero(v) return math.floor(v + 0.5) end
+
+-- Aggiunge a 'presi' dei posti ad anello intorno a un centro (di base la partenza), cominciando da dietro, cioè
+-- dalla parte opposta al centro mappa. Si allarga oltre i 60 gradi solo se lì non ci stanno: contro un bordo la
+-- scena gira di lato, invece di schiacciarsi e perdere le distanze.
+local function Posti(brain, raggi, presi, quanti, distanza, centro)
+    local x, z = brain:GetArmyStartPos()
+    local larghezza, altezza = GetMapSize()
+    local dietro = math.atan2(z - altezza / 2, x - larghezza / 2)
+    if centro then x, z = centro[1], centro[3] end
+    local nuovi = {}
+    for _, limite in ipairs({ 60, 180 }) do
+        for _, raggio in ipairs(raggi) do
+            -- 0, +3, -3, +6, -6 ... gradi
+            for passo = 0, 2 * limite / 3 do
+                local gradi = 3 * math.floor((passo + 1) / 2)
+                if math.mod(passo, 2) == 0 then gradi = -gradi end
+                local angolo = dietro + gradi * math.pi / 180
+                local px, pz = x + raggio * math.cos(angolo), z + raggio * math.sin(angolo)
+                local libero = table.getn(nuovi) < quanti and px >= 10 and pz >= 10
+                    and px <= larghezza - 10 and pz <= altezza - 10
+                for _, p in ipairs(presi) do
+                    -- il margine: un posto a distanza esatta non si perde per l'arrotondamento
+                    if libero and VDist2(px, pz, p[1], p[3]) < distanza - 0.001 then libero = false end
+                end
+                if libero then
+                    local posto = { px, GetSurfaceHeight(px, pz), pz }
+                    table.insert(presi, posto)
+                    table.insert(nuovi, posto)
+                end
+            end
+        end
+    end
+    if table.getn(nuovi) < quanti then error('sonda: non ci sono posti per la scena') end
+    return nuovi
+end
+
+local function CreaIn(brain, id, posto)
+    return CreateUnitHPR(id, brain.Army, posto[1], posto[2], posto[3], 0, 0, 0)
+end
+
+local function Interruttori(brain)
+    WaitTicks(201)
+    local presi = {}
+    local posti = Posti(brain, { 40, 52, 28, 64 }, presi, 6, 12)
+    -- il generatore che l'ingegnere costruisce, a 15 da lui
+    local cantiere = Posti(brain, { 15 }, presi, 1, 10, posti[2])[1]
+
+    local create, mie, bersagli = {}, {}, {}
+    local function Crea(id, posto)
+        local u = CreaIn(brain, id, posto)
+        table.insert(create, u)
+        mie[u] = true
+        return u
+    end
+    -- risorse a volontà a ogni passo, così il bilancio non interviene
+    local function Aspetta(tick)
+        brain:GiveResource('ENERGY', 100000)
+        brain:GiveResource('MASS', 100000)
+        WaitTicks(tick + 1)
+    end
+
+    local function Misura()
+        brain:GiveResource('ENERGY', 100000)
+        brain:GiveResource('MASS', 100000)
+        local fabbrica = Crea('ueb0101', posti[1])
+        local ingegnere = Crea('uel0105', posti[2])
+        Crea('ueb1301', posti[3])
+        Crea('ueb1301', posti[4])
+
+        local function Riga(passo, tick, unita, stato)
+            if Persa(unita) or Persa(ingegnere) then return false end
+            local suo = unita:GetFocusUnit()
+            -- in pausa il bersaglio può sparire: si guarda sempre l'ultimo avuto
+            if suo then bersagli[unita] = suo end
+            local bersaglio = bersagli[unita]
+            local aiuto, aiutoBersaglio = ingegnere:GetFocusUnit(), 'no'
+            if aiuto then aiutoBersaglio = aiuto == bersaglio and 'stesso' or 'altro' end
+            local aiutoStato = 'nessuno'
+            for _, nome in ipairs({ 'Building', 'Repairing', 'Guarding' }) do
+                if ingegnere:IsUnitState(nome) then
+                    aiutoStato = nome
+                    break
+                end
+            end
+            local completo = '-'
+            if bersaglio and not Persa(bersaglio) then completo = Valore(bersaglio:GetFractionComplete()) end
+            Scrivi(brain, string.format('interruttori passo=%s tick=%d stato=%s bersaglio=%s energia=%s massa=%s '
+                .. 'in_pausa=%s aiuto_energia=%s aiuto_bersaglio=%s aiuto_stato=%s completo=%s richiesta=%.1f',
+                passo, tick, SiNo(unita:IsUnitState(stato)), SiNo(suo),
+                Valore(unita:GetConsumptionPerSecondEnergy()), Valore(unita:GetConsumptionPerSecondMass()),
+                SiNo(unita:IsPaused()), Valore(ingegnere:GetConsumptionPerSecondEnergy()), aiutoBersaglio,
+                aiutoStato, completo, brain:GetEconomyRequested('ENERGY') * 10))
+            return true
+        end
+
+        IssueBuildFactory({ fabbrica }, 'uel0201', 3)
+        IssueGuard({ ingegnere }, fabbrica)
+        Aspetta(50)
+        if not Riga('pausa_prima', 0, fabbrica, 'Building') then return false end
+        fabbrica:SetPaused(true)
+        local passati = 0
+        for _, tick in ipairs({ 1, 2, 5, 20 }) do
+            Aspetta(tick - passati)
+            passati = tick
+            if not Riga('pausa_dopo', tick, fabbrica, 'Building') then return false end
+        end
+        fabbrica:SetPaused(false)
+        Aspetta(10)
+        if not Riga('pausa_fine', 10, fabbrica, 'Building') then return false end
+
+        ingegnere:SetPaused(true)
+        IssueClearCommands({ ingegnere })
+        IssueBuildMobile({ ingegnere }, cantiere, 'ueb1101', {})
+        Aspetta(60)
+        if Persa(ingegnere) or Persa(fabbrica) then return false end
+        Scrivi(brain, string.format('interruttori passo=ordine_nuovo in_pausa=%s stato=%s bersaglio=%s',
+            SiNo(ingegnere:IsPaused()), SiNo(ingegnere:IsUnitState('Building')), SiNo(ingegnere:GetFocusUnit())))
+        ingegnere:SetPaused(false)
+
+        local estrattore = Crea('ueb1103', posti[5])
+        IssueUpgrade({ estrattore }, 'ueb1202')
+        Aspetta(30)
+        if Persa(fabbrica) or not Riga('potenzia', 0, estrattore, 'Upgrading') then return false end
+        estrattore:SetPaused(true)
+        Aspetta(5)
+        if Persa(fabbrica) or not Riga('potenzia', 5, estrattore, 'Upgrading') then return false end
+
+        local scudo = Crea('ueb4301', posti[6])
+        local function Vivi() return not (Persa(scudo) or Persa(ingegnere) or Persa(fabbrica)) end
+        Aspetta(100)
+        if not Vivi() then return false end
+        local acceso = scudo:GetConsumptionPerSecondEnergy()
+        scudo:DisableShield()
+        Aspetta(30)
+        if not Vivi() then return false end
+        local spento = scudo:GetConsumptionPerSecondEnergy()
+        scudo:EnableShield()
+        local torna = 'mai'
+        for tick = 1, 100 do
+            Aspetta(1)
+            if not Vivi() then return false end
+            if scudo:ShieldIsOn() then
+                torna = tick
+                break
+            end
+        end
+        Scrivi(brain, string.format('interruttori passo=scudo acceso_consumo=%s spento_consumo=%s torna_tick=%s',
+            Valore(acceso), Valore(spento), tostring(torna)))
+        return true
+    end
+
+    if not Misura() then Scrivi(brain, 'interruttori perso') end
+    -- anche ciò che le nostre unità hanno costruito: FAF lo segna in originalBuilder
+    local costruite = categories.uel0201 + categories.ueb1101 + categories.ueb1202
+    for _, u in ipairs(brain:GetListOfUnits(costruite, false)) do
+        if u.originalBuilder and mie[u.originalBuilder] then table.insert(create, u) end
+    end
+    for _, u in ipairs(create) do
+        if not u:BeenDestroyed() then u:Destroy() end
+    end
+    Scrivi(brain, 'interruttori fine')
+end
+
+local function Lavoro(u)
+    if Persa(u) then return 'perso' end
+    if u:IsPaused() then return 'fermo' end
+    if u:IsUnitState('Building') or u:IsUnitState('Repairing') then return 'acceso' end
+    return 'riposo'
+end
+
+local function Risorsa(brain, nome, massimo)
+    return string.format('%d/%d entra=%d chiede=%d', Intero(brain:GetEconomyStored(nome)),
+        Intero(brain:GetArmyStat(massimo, 0).Value), Intero(brain:GetEconomyIncome(nome) * 10),
+        Intero(brain:GetEconomyRequested(nome) * 10))
+end
+
+local function Cantiere(brain)
+    WaitTicks(1001)
+    local raggi = { 40, 51, 30, 60, 35, 46, 56 }
+    local presi = {}
+    local posti = Posti(brain, raggi, presi, 15, 10)
+    -- gli ingegneri nascono accanto al loro lavoro: camminando non misurerebbero niente
+    local function Accanto(meta) return Posti(brain, { 8, 10, 12 }, presi, 1, 5, meta)[1] end
+    local mani = { Accanto(posti[9]), Accanto(posti[11]), Accanto(posti[12]), Accanto(posti[13]), Accanto(posti[13]) }
+    local function Crea(id, posto) return CreaIn(brain, id, posto) end
+
+    local scudi = { Crea('ueb4301', posti[1]), Crea('ueb4301', posti[2]) }
+    local generatori = { Crea('ueb1201', posti[3]), Crea('ueb1201', posti[4]) }
+    local estrattori = {}
+    for i = 1, 4 do estrattori[i] = Crea('ueb1202', posti[4 + i]) end
+    local aerea = Crea('ueb0302', posti[9])
+    local terra = Crea('ueb0201', posti[10])
+    local aiutante = Crea('uel0309', mani[1])
+    local perTorretta = Crea('uel0309', mani[2])
+    local perGeneratore = Crea('uel0309', mani[3])
+    local perContraerea = Crea('uel0208', mani[4])
+    local secondo = Crea('uel0208', mani[5])
+
+    IssueBuildFactory({ aerea }, 'uea0304', 2)
+    IssueGuard({ aiutante }, aerea)
+    IssueBuildFactory({ terra }, 'uel0202', 10)
+    IssueUpgrade({ estrattori[1] }, 'ueb1302')
+    IssueUpgrade({ estrattori[2] }, 'ueb1302')
+    IssueBuildMobile({ perTorretta }, posti[11], 'ueb2301', {})
+    IssueBuildMobile({ perGeneratore }, posti[12], 'ueb1301', {})
+    -- un ordine di costruzione va a una sola unità: il secondo aiuta il primo
+    IssueBuildMobile({ perContraerea }, posti[13], 'ueb2204', {})
+    IssueGuard({ secondo }, perContraerea)
+
+    local blackout = 0
+    local prima = brain.EnergyDepleted
+    local filo = brain:ForkThread(function()
+        while true do
+            WaitTicks(1)
+            if brain.EnergyDepleted and not prima then blackout = blackout + 1 end
+            prima = brain.EnergyDepleted
+        end
+    end)
+
+    for giro = 1, 75 do
+        WaitTicks(21)
+        local accesi, vivi = 0, 0
+        for _, u in ipairs(scudi) do
+            if not Persa(u) then
+                vivi = vivi + 1
+                if u:ShieldIsOn() then accesi = accesi + 1 end
+            end
+        end
+        local lavorano, siPotenziano = 0, 0
+        for i = 1, 2 do
+            local u = estrattori[i]
+            if not Persa(u) and (u:IsPaused() or u:IsUnitState('Upgrading')) then
+                siPotenziano = siPotenziano + 1
+                if not u:IsPaused() then lavorano = lavorano + 1 end
+            end
+        end
+        Scrivi(brain, string.format('cantiere t=%d energia=%s massa=%s blackout=%d scudi=%d/%d aereo=%s terra=%s '
+            .. 'potenzia=%d/%d torretta=%s generatore=%s contraerea=%s', giro * 2,
+            Risorsa(brain, 'ENERGY', 'Economy_MaxStorage_Energy'), Risorsa(brain, 'MASS', 'Economy_MaxStorage_Mass'),
+            blackout, accesi, vivi, Lavoro(aerea), Lavoro(terra), lavorano, siPotenziano,
+            Lavoro(perTorretta), Lavoro(perGeneratore), Lavoro(perContraerea)))
+        if giro == 30 then
+            for _, u in ipairs(generatori) do
+                if not Persa(u) then
+                    u:Destroy()
+                    break
+                end
+            end
+            Scrivi(brain, 'cantiere generatore tolto')
+        elseif giro == 50 then
+            Crea('ueb1201', posti[14])
+            Crea('ueb1201', posti[15])
+            Scrivi(brain, 'cantiere generatori aggiunti')
+        end
+    end
+    KillThread(filo)
+    Scrivi(brain, string.format('cantiere fine blackout=%d', blackout))
+end
+
 function Avvia(brain)
     local inizio = GetGameTick()
     Diario.Canali.prova = true
@@ -495,4 +758,6 @@ function Avvia(brain)
     brain:ForkThread(Traccia)
     brain:ForkThread(Viaggio, 'terra')
     brain:ForkThread(Viaggio, 'aria')
+    brain:ForkThread(Interruttori)
+    brain:ForkThread(Cantiere)
 end
