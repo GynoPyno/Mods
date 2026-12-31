@@ -10,6 +10,7 @@ local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 local Economia = import('/mods/AI-Ultimate/lua/economia.lua')
 local Base = import('/mods/AI-Ultimate/lua/base.lua')
+local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -25,6 +26,7 @@ AIBrain = Class(StandardBrain) {
         Bilancio.Crea(self)
         Economia.Crea(self)
         Base.Crea(self)
+        Cantieri.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -91,6 +93,9 @@ AIBrain = Class(StandardBrain) {
         -- l'analisi della mappa può fallire
         if self.Territorio then Base.Avvia(self) end
         if self.Territorio then Economia.Avvia(self) end
+        -- nelle scene di prova gli ingegneri li comanda la prova
+        local sonda = ScenarioInfo.Options.AIUltimateSonda
+        if self.Territorio and sonda ~= 'si' and sonda ~= 'economia' and sonda ~= 'base' then Cantieri.Avvia(self) end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
         elseif ScenarioInfo.Options.AIUltimateSonda == 'economia' then

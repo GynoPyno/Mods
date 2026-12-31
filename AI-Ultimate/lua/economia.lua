@@ -807,6 +807,7 @@ local function Giro(brain)
     for i = 1, table.getn(suiPosti) do table.insert(richieste, suiPosti[i]) end
     if fabbricatore then Aggiungi(g, richieste, fabbricatore) end
     e.Richieste, e.Dal = richieste, g.Dopo
+    e.Tick = g.Tick
 end
 
 local function Estratti(brain)
@@ -881,6 +882,7 @@ function Crea(brain)
         Catalogo = nil,
         Posti = {}, Griglia = {}, Irraggiungibili = 0,
         Richieste = {},
+        Tick = 0, -- di quando sono
         Dal = {}, -- [chiave] = tick in cui la richiesta è comparsa
         Potenziano = {}, Massimo = 1,
         Attesa = nil, -- { Unita, Tick }: l'ultimo potenziamento ordinato, finché non consuma

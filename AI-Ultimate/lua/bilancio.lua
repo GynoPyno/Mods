@@ -778,9 +778,19 @@ function Permesso(brain, lavoro)
     if voce == 'Difese' and (p.Scoperta or p.Attacco) then return true end
 
     local energia = Conto(brain, 'ENERGY')
+    -- chi è in cammino non consuma ancora, ma la sua parte è già presa
+    local promesse = b.Promesse
+    local adesso = energia.Richiesta
+    energia.Richiesta = adesso + promesse.Energia
+    massa.Richiesta = massa.Richiesta + promesse.Massa
     if FermoPerEnergia(brain) or energia.Richiesta + lavoro.Energia - DagliEstrattori(brain) > energia.Nuovo
         -- le costruzioni finiscono: un consumo che resta si confronta solo con gli altri che restano
         or (lavoro.Mantenimento > 0 and lavoro.Mantenimento > energia.Entrata - (b.Fisso or energia.Richiesta)) then
+        -- se sono solo le promesse non manca un generatore: niente traccia
+        if not FermoPerEnergia(brain) and adesso + lavoro.Energia - DagliEstrattori(brain) <= energia.Nuovo
+            and not (lavoro.Mantenimento > 0 and lavoro.Mantenimento > energia.Entrata - (b.Fisso or adesso)) then
+            return false, 'promesse'
+        end
         return Nega(brain, lavoro)
     end
     if voce == 'Estrattori' then return true end
@@ -792,12 +802,16 @@ function Permesso(brain, lavoro)
     if InCoda(brain, lavoro) then return false, 'massa' end
     if massa.Richiesta + lavoro.Massa <= massa.Nuovo then return true end
     local spesa, parte = b.OraMilitare, 100 - b.Quota
+    local inArrivo = promesse.Militare
     if voce == 'Crescita' then
         -- un posto suo: i potenziamenti occupano sempre tutta la quota, e i magazzini devono venire prima dei T3
         spesa, parte = b.OraCrescita, b.Quota / 2
+        inArrivo = promesse.Crescita
     elseif lavoro.Lato == 'economia' then
         spesa, parte = b.OraEconomia, b.Quota
+        inArrivo = promesse.Economia
     end
+    spesa = spesa + inArrivo
     if spesa == 0 or spesa + lavoro.Massa <= parte / 100 * massa.Nuovo then return true end
     return false, 'quota'
 end
@@ -806,6 +820,8 @@ function Crea(brain)
     brain.Bilancio = {
         Fermi = {}, -- { Unita, Bersaglio, Stato, Energia, Massa, Dal, Voce, Lato, Per = risorsa che l'ha fermata }
         Negate = {}, -- { Quanto, Dal }: i permessi negati per energia
+        -- consumi di chi ha un ordine e sta per arrivare: li scrive cantieri.lua
+        Promesse = { Massa = 0, Energia = 0, Economia = 0, Crescita = 0, Militare = 0 },
         Quota = brain.Profilo.Economia, -- dell'economia, in punti
         Reale = nil,
         Spostato = 0,

@@ -27,8 +27,7 @@ EDIFICI = {
     ['3101'] = { 'ueb3101', 'uab3101', 'urb3101', 'xsb3101' },
     ['4201'] = { 'ueb4201', 'uab4201', 'urb4201', 'xsb4201' },
     ['4202'] = { 'ueb4202', 'uab4202', 'urb4202', 'xsb4202' },
-    -- i Cybran non hanno lo scudo T3: è un potenziamento di quello T2
-    ['4301'] = { 'ueb4301', 'uab4301', 'urb4202', 'xsb4301' },
+    ['4301'] = { 'ueb4301', 'uab4301', 'urb4206', 'xsb4301' },
     ['4302'] = { 'ueb4302', 'uab4302', 'urb4302', 'xsb4302' },
 }
 INGEGNERI = { 'uel0309', 'ual0309', 'url0309', 'xsl0309' }
