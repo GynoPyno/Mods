@@ -93,9 +93,9 @@ AIBrain = Class(StandardBrain) {
         -- l'analisi della mappa può fallire
         if self.Territorio then Base.Avvia(self) end
         if self.Territorio then Economia.Avvia(self) end
-        -- nelle scene di prova gli ingegneri li comanda la prova
+        -- nelle misure e nella scena della base gli ingegneri li comanda la prova
         local sonda = ScenarioInfo.Options.AIUltimateSonda
-        if self.Territorio and sonda ~= 'si' and sonda ~= 'economia' and sonda ~= 'base' then Cantieri.Avvia(self) end
+        if self.Territorio and sonda ~= 'si' and sonda ~= 'base' then Cantieri.Avvia(self) end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
         elseif ScenarioInfo.Options.AIUltimateSonda == 'economia' then

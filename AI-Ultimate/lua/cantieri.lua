@@ -115,8 +115,8 @@ local function Chiudi(brain, l, motivo)
     end
     l.Chiuso = true
     if motivo ~= 'annullato' or l.Partito then
-        Diario.Scrivi(brain, 'cantieri', string.format('chiuso cosa=%s chiave=%s motivo=%s secondi=%d mani=%d',
-            l.Blueprint, l.Chiave, motivo, l.Partito and math.floor((tick - l.Partito) / 10) or 0, l.Massimo))
+        Diario.Scrivi(brain, 'cantieri', string.format('chiuso cosa=%s chiave=%s motivo=%s secondi=%d mani=%d lavoro=%d',
+            l.Blueprint, l.Chiave, motivo, l.Partito and math.floor((tick - l.Partito) / 10) or 0, l.Massimo, l.Id))
     end
 end
 
@@ -293,8 +293,8 @@ local function Manda(brain, g, m, l, punto, consumi, verbo)
     l.Stato = 'mani'
     l.Partito = l.Partito or tick
     l.Massimo = math.max(l.Massimo, table.getn(l.Mani))
-    Diario.Scrivi(brain, 'cantieri', string.format('%s chi=%s cosa=%s chiave=%s x=%d z=%d strada=%d', verbo, Nome(m),
-        l.Blueprint, l.Chiave, Intero(dove[1]), Intero(dove[3]), Intero(strada)))
+    Diario.Scrivi(brain, 'cantieri', string.format('%s chi=%s cosa=%s chiave=%s x=%d z=%d strada=%d lavoro=%d', verbo,
+        Nome(m), l.Blueprint, l.Chiave, Intero(dove[1]), Intero(dove[3]), Intero(strada), l.Id))
     Promesse(brain)
 end
 
@@ -439,7 +439,8 @@ end
 local function Abbina(r, l)
     r.Lavoro = l
     l.Visto = GetGameTick()
-    l.Chiave, l.Voce, l.Lato, l.Forza, l.Da = r.Chiave, r.Voce, r.Lato, r.Forza, r.Da
+    l.Voce, l.Lato, l.Forza, l.Da = r.Voce, r.Lato, r.Forza, r.Da
+    l.Nuova = r.Chiave -- la prende quando tutti sono abbinati: due cantieri possono scambiarsela
 end
 
 local function Libero(l) return l.Visto ~= GetGameTick() end
@@ -510,6 +511,34 @@ local function PerTipo(C, richieste)
     end
 end
 
+local function Rinomina(brain, l, chiave)
+    -- il numero del lavoro serve proprio qui: due possono scambiarsi la chiave nello stesso istante
+    Diario.Scrivi(brain, 'cantieri', string.format('chiave cosa=%s da=%s a=%s lavoro=%d', l.Blueprint, l.Chiave, chiave, l.Id))
+    l.Chiave = chiave
+end
+
+-- Una chiave è di un lavoro solo. Chi ha perso la richiesta la lascia a chi ce l'ha: altrimenti il suo fallimento
+-- terrebbe fermo anche l'altro. Se non è ancora nato non serve più a nessuno, se è nato si finisce.
+local function Chiavi(brain, richieste)
+    local chieste, lista = {}, {}
+    for i = 1, table.getn(richieste) do chieste[richieste[i].Chiave] = true end
+    for i = 1, table.getn(brain.Cantieri.Lavori) do lista[i] = brain.Cantieri.Lavori[i] end
+    for i = 1, table.getn(lista) do
+        local l = lista[i]
+        if Libero(l) and chieste[l.Chiave] then
+            if l.Bersaglio then
+                Rinomina(brain, l, l.Chiave .. '#' .. l.Id)
+            else
+                Chiudi(brain, l, 'annullato')
+            end
+        end
+    end
+    for i = 1, table.getn(lista) do
+        local l = lista[i]
+        if not Libero(l) and not l.Chiuso and l.Nuova ~= l.Chiave then Rinomina(brain, l, l.Nuova) end
+    end
+end
+
 local function Abbinamento(brain)
     local C = brain.Cantieri
     local richieste = Richieste(brain)
@@ -517,6 +546,7 @@ local function Abbinamento(brain)
     PerBersaglio(C, richieste, false)
     PerChiave(brain, richieste)
     PerTipo(C, richieste)
+    Chiavi(brain, richieste)
     -- un cantiere rimasto solo
     for i = 1, table.getn(richieste) do
         local r = richieste[i]
