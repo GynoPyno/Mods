@@ -102,6 +102,8 @@ AIBrain = Class(StandardBrain) {
             import('/mods/AI-Ultimate/lua/sonda.lua').AvviaEconomia(self)
         elseif ScenarioInfo.Options.AIUltimateSonda == 'base' then
             import('/mods/AI-Ultimate/lua/scena_base.lua').Avvia(self)
+        elseif ScenarioInfo.Options.AIUltimateSonda == 'attacco' then
+            import('/mods/AI-Ultimate/lua/scena_attacco.lua').Avvia(self)
         end
     end,
 }
