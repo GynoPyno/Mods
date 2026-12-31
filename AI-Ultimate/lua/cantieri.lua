@@ -27,6 +27,8 @@ local RAGGIO_AIUTI = 80
 local PER_LIVELLO = 10 -- secondi
 local VANTAGGIO_RICHIAMO = 15 -- secondi
 local QUASI_FINITO = 10 -- secondi
+local A_TIRO = 0.8 -- della portata: da lì l'ordine si ridà, o il gioco porta la mano fin quasi a contatto
+local MARGINE_AIUTO = 5 -- secondi
 
 local MANI = categories.ENGINEER * categories.MOBILE + categories.COMMAND + categories.SUBCOMMANDER - categories.POD
 
@@ -232,6 +234,20 @@ local function Consuma(m, l)
         and u:GetFocusUnit() == l.Bersaglio
 end
 
+-- Fra quanti secondi il cantiere finisce con chi c'è già sopra: chi sta ancora camminando non lavora
+local function Resta(l)
+    if not (l.Bersaglio and l.Mani[1]) then return nil end
+    local tick = GetGameTick()
+    local forza, attesa = 0, nil
+    for i = 1, table.getn(l.Mani) do
+        local m = l.Mani[i]
+        forza = forza + m.Unita:GetBuildRate()
+        local sua = Consuma(m, l) and 0 or math.max(0, m.Arrivo - tick) / 10
+        if not attesa or sua < attesa then attesa = sua end
+    end
+    return attesa + (1 - l.Bersaglio:GetFractionComplete()) * __blueprints[l.Blueprint].Economy.BuildTime / forza
+end
+
 local function Promesse(brain)
     local p = brain.Bilancio.Promesse
     p.Massa, p.Energia, p.Economia, p.Crescita, p.Militare = 0, 0, 0, 0, 0
@@ -251,11 +267,20 @@ local function Promesse(brain)
     end
 end
 
-local function Ordina(u, l, punto)
+local function ATiro(m, l, dove)
+    local bp = __blueprints[l.Blueprint]
+    local lato = math.min(bp.Physics.SkirtSizeX or bp.SizeX, bp.Physics.SkirtSizeZ or bp.SizeZ)
+    return Distanza(m.Unita:GetPosition(), dove) <= A_TIRO * m.Portata + lato / 2
+end
+
+-- Chi era già a tiro quando ha ricevuto l'ordine comincia da sé: ripeterlo farebbe solo perdere tempo
+local function Ordina(m, l, punto)
+    m.Ripara, m.Ridato = l.Bersaglio ~= nil, false
+    m.ATiro = ATiro(m, l, l.Bersaglio and l.Bersaglio:GetPosition() or punto)
     if l.Bersaglio then
-        IssueRepair({ u }, l.Bersaglio)
+        IssueRepair({ m.Unita }, l.Bersaglio)
     else
-        IssueBuildMobile({ u }, punto, l.Blueprint, {})
+        IssueBuildMobile({ m.Unita }, punto, l.Blueprint, {})
     end
 end
 
@@ -281,7 +306,8 @@ local function Manda(brain, g, m, l, punto, consumi, verbo)
     local dove = l.Bersaglio and l.Bersaglio:GetPosition() or punto
     local strada = Strada(m, Distanza(u:GetPosition(), dove))
     if l.Mani[1] then verbo = 'aiuta' end
-    Ordina(u, l, punto)
+    Ordina(m, l, punto)
+    m.Dato, m.Previsti, m.Cominciato = tick, Intero(strada), false
     for i = table.getn(g.Libere), 1, -1 do
         if g.Libere[i] == m then table.remove(g.Libere, i) end
     end
@@ -330,7 +356,7 @@ local function ChiediPosto(brain, l)
         for i = 1, table.getn(l.Mani) do
             local m = l.Mani[i]
             IssueClearCommands({ m.Unita })
-            Ordina(m.Unita, l, punto)
+            Ordina(m, l, punto)
             m.Dal = GetGameTick()
         end
     end
@@ -348,7 +374,7 @@ local function Bloccate(brain, l)
         elseif l.Bersaglio and not m.Ripetuto and tick - m.Dal > APPENA_ORDINATO and u:IsIdleState() then
             -- ha perso l'ordine a cantiere aperto: lo riceve una volta ancora, poi vale la regola dei bloccati
             m.Ripetuto, m.Dal = true, tick
-            IssueRepair({ u }, l.Bersaglio)
+            Ordina(m, l)
         elseif tick - m.FermaDal >= BLOCCATO then
             if table.getn(l.Mani) == 1 and not l.Bersaglio then return Chiudi(brain, l, 'bloccato') end
             IssueClearCommands({ u })
@@ -358,6 +384,30 @@ local function Bloccate(brain, l)
                 l.Stato = 'orfano'
                 Attendi(brain.Cantieri, l.Chiave)
             end
+        end
+    end
+end
+
+-- Un ingegnere chiamato da lontano cammina fin quasi a contatto: arrivato a tiro l'ordine si ridà, una volta sola.
+-- Chi ha già cominciato non si tocca, e nemmeno chi ha costruito il cantiere ormai nato.
+local function DaLontano(brain, l)
+    local tick = GetGameTick()
+    for i = 1, table.getn(l.Mani) do
+        local m = l.Mani[i]
+        local u = m.Unita
+        if not m.Cominciato and Consuma(m, l) then
+            m.Cominciato, m.ATiro = true, true
+            local p, meta = u:GetPosition(), l.Bersaglio:GetPosition()
+            Diario.Scrivi(brain, 'cantieri', string.format(
+                'comincia chi=%s chiave=%s distanza=%.1f secondi=%d previsti=%d ridato=%s lavoro=%d', Nome(m), l.Chiave,
+                Distanza(p, meta), math.floor((tick - m.Dato) / 10), m.Previsti, m.Ridato and 'si' or 'no', l.Id))
+        end
+        -- lo stato 'Building' non si guarda: nel gioco potrebbe essere acceso già mentre cammina
+        if not m.ATiro and not u:IsPaused() and not (l.Bersaglio and not m.Ripara)
+            and ATiro(m, l, l.Bersaglio and l.Bersaglio:GetPosition() or l.Punto) then
+            IssueClearCommands({ u })
+            Ordina(m, l, l.Punto)
+            m.ATiro, m.Ridato, m.Dal = true, true, tick
         end
     end
 end
@@ -379,6 +429,7 @@ local function Procede(brain, l)
             if tick - m.Dal > APPENA_ORDINATO and m.Unita:IsIdleState() then return Chiudi(brain, l, 'fallito') end
         end
     end
+    DaLontano(brain, l)
     Bloccate(brain, l)
     if l.Chiuso or l.Mani[1] or l.Stato == 'posto' or l.Stato == 'pronto' or l.Stato == 'sospeso' then return end
     if l.Bersaglio then
@@ -650,12 +701,7 @@ local function Richiamabili(brain)
         local m = mani[i]
         local l = m.Lavoro
         if l and l.Voce == 'Crescita' and not m.Sospeso then
-            local resta = nil
-            if l.Bersaglio then
-                local forza = 0
-                for j = 1, table.getn(l.Mani) do forza = forza + l.Mani[j].Unita:GetBuildRate() end
-                resta = (1 - l.Bersaglio:GetFractionComplete()) * __blueprints[l.Blueprint].Economy.BuildTime / forza
-            end
+            local resta = Resta(l)
             if not resta or resta > QUASI_FINITO then table.insert(lista, m) end
         end
     end
@@ -757,6 +803,9 @@ local function Aiuta(brain, g, l, richiama)
     local punti = { l.Bersaglio:GetPosition() }
     local m = Migliore(brain, g, l.Voce, punti, richiama, nil, RAGGIO_AIUTI, l.Mani[1] and l.Forza - forza)
     if not m then return end
+    -- chi arriverebbe a lavoro quasi finito non parte; un cantiere senza nessuno sopra si riprende sempre
+    local resta = Resta(l)
+    if resta and Strada(m, Distanza(m.Posizione, punti[1])) + MARGINE_AIUTO >= resta then return end
     local consumi = Permesso(brain, g, m, l.Voce, l.Lato, l.Blueprint, Quota(l))
     if consumi then Manda(brain, g, m, l, punti[1], consumi, 'aiuta') end
 end
