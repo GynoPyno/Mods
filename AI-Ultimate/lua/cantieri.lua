@@ -6,6 +6,7 @@ local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Pianta = import('/mods/AI-Ultimate/lua/pianta.lua')
 local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
+local Emergenza = import('/mods/AI-Ultimate/lua/emergenza.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 
 -- tempi in tick
@@ -29,6 +30,10 @@ local VANTAGGIO_RICHIAMO = 15 -- secondi
 local QUASI_FINITO = 10 -- secondi
 local A_TIRO = 0.8 -- della portata: da lì l'ordine si ridà, o il gioco porta la mano fin quasi a contatto
 local MARGINE_AIUTO = 5 -- secondi
+local FINISCE_E_SCAPPA = 5 -- secondi
+local CALMA = 50
+local OGNI_RIFUGIO = 30
+local ORDINE_NUOVO = 10 -- distanza
 
 local MANI = categories.ENGINEER * categories.MOBILE + categories.COMMAND + categories.SUBCOMMANDER - categories.POD
 
@@ -94,7 +99,10 @@ end
 local function Chiudi(brain, l, motivo)
     local C = brain.Cantieri
     local tick = GetGameTick()
-    if motivo == 'fallito' or motivo == 'bloccato' or motivo == 'senza posto' then
+    -- 'perso': un posto colpito da qualcosa che non si vede verrebbe rifatto all'infinito. Non l'energia: la chiave
+    -- del generatore è una sola, e fermarla ferma tutto.
+    if motivo == 'fallito' or motivo == 'bloccato' or motivo == 'senza posto'
+        or (motivo == 'perso' and l.Voce ~= 'Energia') then
         Attendi(C, l.Chiave)
     elseif motivo == 'fatto' then
         C.Falliti[l.Chiave] = nil
@@ -120,6 +128,25 @@ local function Chiudi(brain, l, motivo)
         Diario.Scrivi(brain, 'cantieri', string.format('chiuso cosa=%s chiave=%s motivo=%s secondi=%d mani=%d lavoro=%d',
             l.Blueprint, l.Chiave, motivo, l.Partito and math.floor((tick - l.Partito) / 10) or 0, l.Massimo, l.Id))
     end
+end
+
+-- La mano lascia il suo lavoro, che diventa il suo sospeso. Se ne ha già uno il primo resta il suo, e quello di
+-- adesso, rimasto senza mani, non è di nessuno: se è nato resta orfano, se no si chiude.
+local function Lascia(brain, m, senzaSospeso)
+    local l = m.Lavoro
+    Stacca(l, m)
+    local altro = senzaSospeso or (m.Sospeso and m.Sospeso ~= l and m.Sospeso.Stato == 'sospeso')
+    if not altro then m.Sospeso = l end
+    if not l.Mani[1] then
+        if not altro then
+            l.Stato, l.SospesoDal = 'sospeso', GetGameTick()
+        elseif l.Bersaglio then
+            l.Stato = 'orfano'
+        else
+            Chiudi(brain, l, 'annullato')
+        end
+    end
+    if Viva(m.Unita) then IssueClearCommands({ m.Unita }) end
 end
 
 ------------------------------------------------------------------------------------------------
@@ -214,9 +241,33 @@ local function LivelloMinimo(brain, g, id)
     return minimo
 end
 
--- niente mani sotto i colpi fuori dalla base, se non per difendersi
+-- niente mani sotto i colpi, se non per difendersi. In base conta solo chi è vicino davvero.
 local function Sicuro(brain, voce, punto)
-    return voce == 'Difese' or not Pressione.SottoAttacco(brain, punto) or Pressione.InBase(brain, punto)
+    if Pressione.InBase(brain, punto) then
+        return voce == 'Difese' or not Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Torna)
+    end
+    return voce == 'Difese' or not Pressione.SottoAttacco(brain, punto)
+end
+
+local function DoveSta(l) return l.Bersaglio and l.Bersaglio:GetPosition() or l.Punto end
+
+-- un punto che ancora non c'è lo darà la base
+local function InCasa(brain, punto) return not punto or Pressione.InBase(brain, punto) end
+
+local function RichiestaInCasa(brain, r)
+    if r.Lavoro then return InCasa(brain, DoveSta(r.Lavoro)) end
+    if r.Posizioni then
+        for i = 1, table.getn(r.Posizioni) do
+            if Pressione.InBase(brain, r.Posizioni[i]) then return true end
+        end
+        return false
+    end
+    return InCasa(brain, r.Posizione)
+end
+
+-- sotto attacco le difese della base le distribuisce solo `Difendono`
+local function Gestita(brain, voce, punto)
+    return brain.Pressione.Attacco and voce == 'Difese' and InCasa(brain, punto)
 end
 
 local function Vicino(brain, m, punto)
@@ -290,12 +341,11 @@ local function Manda(brain, g, m, l, punto, consumi, verbo)
     local tick = GetGameTick()
     local u = m.Unita
     local vecchio = m.Lavoro
-    if vecchio then
-        Stacca(vecchio, m)
-        if not vecchio.Mani[1] then vecchio.Stato, vecchio.SospesoDal = 'sospeso', tick end
-        m.Sospeso = vecchio
-        Diario.Scrivi(brain, 'cantieri', string.format('richiamata chi=%s da=%s per=%s', Nome(m), vecchio.Chiave, l.Chiave))
-        IssueClearCommands({ u })
+    if vecchio or m.Fuga then
+        Diario.Scrivi(brain, 'cantieri', string.format('richiamata chi=%s da=%s per=%s', Nome(m),
+            vecchio and vecchio.Chiave or '-', l.Chiave))
+        if vecchio then Lascia(brain, m) else IssueClearCommands({ u }) end
+        m.Fuga = nil
     end
     -- un sospeso preso da un altro non è più di chi l'aveva lasciato
     if not l.Mani[1] then
@@ -328,6 +378,15 @@ end
 -- Come procede un lavoro
 
 local function Nascita(brain, l)
+    -- prima chi ci lavora: attorno al punto un cantiere appena nato può non esserci ancora, e l'ordine ridato in quel
+    -- momento lo farebbe sparire (partita del 31/12/2026, un generatore T2 durato un secondo)
+    for i = 1, table.getn(l.Mani) do
+        local u = l.Mani[i].Unita:GetFocusUnit()
+        if u and Viva(u) and u:GetUnitId() == l.Blueprint and Distanza(u:GetPosition(), l.Punto) < 1 then
+            l.Bersaglio, l.Nato = u, GetGameTick()
+            return
+        end
+    end
     local vicini = brain:GetUnitsAroundPoint(categories.STRUCTURE, l.Punto, 2, 'Ally')
     for i = 1, table.getn(vicini) do
         local u = vicini[i]
@@ -694,8 +753,8 @@ local function Libere(brain)
     return lista
 end
 
--- `anche`: pure chi sta ancora andando a un estrattore. Solo per un idrocarburo, che il comandante a livello 1 non sa
--- fare: senza, nei primi minuti sono tutti in viaggio e nessuno ci va.
+-- `anche`: pure chi sta ancora andando a un estrattore. Solo per i generatori che sanno fare in pochi: un idrocarburo,
+-- che il comandante a livello 1 non può fare, e quelli T2 e T3. Senza, chi li sa fare è sempre in viaggio.
 local function Richiamabili(brain, anche)
     local lista = {}
     local mani = brain.Cantieri.Mani
@@ -710,7 +769,23 @@ local function Richiamabili(brain, anche)
     return lista
 end
 
--- Con `richiama` ('crescita' o 'idrocarburo') si guarda anche chi lavora già: vince solo se arriva molto prima di chi è libero
+-- Per le difese: chi in base fa qualunque altra cosa, o ci sta scappando
+local function DaRichiamare(brain)
+    local lista = {}
+    local mani = brain.Cantieri.Mani
+    for i = 1, table.getn(mani) do
+        local m = mani[i]
+        local l = m.Lavoro
+        if (m.Fuga or (l and l.Voce ~= 'Difese')) and Pressione.InBase(brain, m.Posizione) then
+            local resta = l and Resta(l)
+            if not (resta and resta <= QUASI_FINITO) then table.insert(lista, m) end
+        end
+    end
+    return lista
+end
+
+-- Con `richiama` ('crescita' o 'pochi') si guarda anche chi lavora già: vince solo se arriva molto prima di chi è libero.
+-- Con 'difese' vince chi arriva prima, libero o no.
 local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
     local sicuri = {}
     for i = 1, table.getn(punti) do
@@ -718,8 +793,12 @@ local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
     end
     if not sicuri[1] then return nil end
     local m, punto, tempo = Scegli(brain, g, sicuri, g.Libere, id, raggio, spazio)
-    if richiama then
-        g.Richiamabili[richiama] = g.Richiamabili[richiama] or Richiamabili(brain, richiama == 'idrocarburo')
+    if richiama == 'difese' then
+        g.Richiamabili.difese = g.Richiamabili.difese or DaRichiamare(brain)
+        local r, puntoR, tempoR = Scegli(brain, g, sicuri, g.Richiamabili.difese, id, RAGGIO_AIUTI)
+        if r and (not m or tempoR < tempo) then return r, puntoR end
+    elseif richiama then
+        g.Richiamabili[richiama] = g.Richiamabili[richiama] or Richiamabili(brain, richiama == 'pochi')
         local r, puntoR, tempoR = Scegli(brain, g, sicuri, g.Richiamabili[richiama], id, raggio, spazio)
         if r and (not m or tempoR <= tempo - VANTAGGIO_RICHIAMO) then return r, puntoR end
     end
@@ -777,8 +856,13 @@ local function Prova(brain, g, r, richiama)
     end
     if not punti[1] then return nil end
 
-    local m, punto = Migliore(brain, g, r.Voce, punti, richiama, id)
+    local capace = id
+    if richiama == 'difese' and l and l.Bersaglio then capace = nil end -- riparare può chiunque
+    local m, punto = Migliore(brain, g, r.Voce, punti, richiama, capace)
     if not m or g.No[r.Voce .. ' ' .. id .. ' ' .. m.UnitId] then return nil end
+    -- niente aiuti che arrivano a lavoro finito
+    local resta = l and Resta(l)
+    if resta and Strada(m, Distanza(m.Posizione, punto)) + MARGINE_AIUTO >= resta then return nil end
     -- i punti di `Posizioni` di un lavoro nuovo sono già stati provati
     if not (l and l.Bersaglio) and (l or not r.Posizioni) and not brain:CanBuildStructureAt(id, punto) then
         -- senza Base il punto non cambia: si chiude, e la richiesta riapre su un altro
@@ -821,7 +905,8 @@ local function Riprendono(brain, g)
             local punto = l.Bersaglio and l.Bersaglio:GetPosition() or l.Punto
             if l.Stato ~= 'sospeso' then
                 m.Sospeso = nil
-            elseif Sicuro(brain, l.Voce, punto) and Vicino(brain, m, punto) then
+            elseif not Gestita(brain, l.Voce, punto) and not Aspetta(brain.Cantieri, l.Chiave)
+                and Sicuro(brain, l.Voce, punto) and Vicino(brain, m, punto) then
                 if l.Bersaglio or brain:CanBuildStructureAt(l.Blueprint, punto) then
                     m.Sospeso = nil
                     local consumi = Consumi(m.Unita, l.Blueprint, l.Voce, l.Lato, Quota(l))
@@ -862,8 +947,10 @@ local function Code(brain, richieste)
     local urgenti, economia, militare = {}, {}, {}
     for i = 1, table.getn(tutte) do
         local r = tutte[i]
-        local lista = Urgente(brain, r.Voce) and urgenti or r.Lato == 'economia' and economia or militare
-        table.insert(lista, r)
+        if not (brain.Pressione.Attacco and r.Voce == 'Difese' and RichiestaInCasa(brain, r)) then
+            local lista = Urgente(brain, r.Voce) and urgenti or r.Lato == 'economia' and economia or militare
+            table.insert(lista, r)
+        end
     end
     return urgenti, economia, militare
 end
@@ -875,7 +962,9 @@ local function Urgenti(brain, g, urgenti)
         -- gli aiuti a un generatore si scelgono qui, richiamabili comprese
         if l and r.Voce == 'Energia' then l.Urgente = g.Tick end
         if not l or (not l.Chiuso and DaServire(l)) then
-            Prova(brain, g, r, r.Voce == 'Energia' and r.Posizione and 'idrocarburo' or 'crescita')
+            local pochi = r.Voce == 'Energia'
+                and (r.Posizione or LivelloMinimo(brain, g, l and l.Blueprint or r.Blueprint) > 1)
+            Prova(brain, g, r, pochi and 'pochi' or 'crescita')
             if r.Lavoro and r.Voce == 'Energia' then r.Lavoro.Urgente = g.Tick end
         elseif r.Voce == 'Energia' and not l.Chiuso and l.Bersaglio then
             Aiuta(brain, g, l, 'crescita')
@@ -924,8 +1013,180 @@ local function Aiuti(brain, g)
         local l = lista[i]
         if l.Bersaglio and not l.Chiuso and l.Urgente ~= g.Tick then
             if not g.Libere[1] then return end
-            Aiuta(brain, g, l, false)
+            if not Gestita(brain, l.Voce, DoveSta(l)) then Aiuta(brain, g, l, false) end
         end
+    end
+end
+
+------------------------------------------------------------------------------------------------
+-- Sotto i colpi
+
+local function Scappa(brain, g, m, minaccia)
+    local l = m.Lavoro
+    local posizione = m.Posizione
+    local dove, verso = Emergenza.Rifugio(brain, posizione)
+    Diario.Scrivi(brain, 'cantieri', string.format('scappa chi=%s x=%d z=%d minaccia=%d verso=%s chiave=%s', Nome(m),
+        Intero(posizione[1]), Intero(posizione[3]), Intero(minaccia), verso, l and l.Chiave or '-'))
+    if l then
+        -- dalla seconda volta si aspetta: con un nemico fermo sulla strada andrebbe avanti e indietro
+        l.Fughe = (l.Fughe or 0) + 1
+        if l.Fughe > 1 and l.Voce ~= 'Energia' then Attendi(brain.Cantieri, l.Chiave) end
+        Lascia(brain, m)
+    else
+        IssueClearCommands({ m.Unita })
+    end
+    IssueMove({ m.Unita }, dove)
+    m.Fuga = { Dal = g.Tick, Calmo = false, Dove = dove, Ordinata = g.Tick, DaFuori = not Pressione.InBase(brain, posizione) }
+    m.Libera = false
+end
+
+-- Chi scappa smette quando è tranquillo o è arrivato a casa; se il nemico lo segue cambia rifugio
+local function Fughe(brain, g)
+    local mani = brain.Cantieri.Mani
+    for i = 1, table.getn(mani) do
+        local m = mani[i]
+        local f = m.Fuga
+        if f then
+            local posizione = m.Posizione
+            local raggi = Emergenza.Raggi(brain, posizione)
+            if Emergenza.Minaccia(brain, posizione, raggi.Torna, raggi.Aria) then
+                f.Calmo = false
+            else
+                f.Calmo = f.Calmo or g.Tick
+            end
+            local aCasa = f.DaFuori and Pressione.InBase(brain, posizione)
+                and not Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria)
+            if aCasa or (f.Calmo and g.Tick - f.Calmo >= CALMA) then
+                IssueClearCommands({ m.Unita })
+                m.Fuga, m.Lasciato = nil, g.Tick
+                Diario.Scrivi(brain, 'cantieri', string.format('smette chi=%s secondi=%d', Nome(m),
+                    math.floor((g.Tick - f.Dal) / 10)))
+            elseif (g.Tick - f.Ordinata >= OGNI_RIFUGIO or m.Unita:IsIdleState())
+                and Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria) then
+                local dove = Emergenza.Rifugio(brain, posizione)
+                f.Ordinata = g.Tick
+                if Distanza(dove, f.Dove) > ORDINE_NUOVO then
+                    f.Dove = dove
+                    IssueClearCommands({ m.Unita })
+                    IssueMove({ m.Unita }, dove)
+                end
+            end
+        end
+    end
+end
+
+-- Chi è dalla parte chiesta (in base o fuori) e ha un pericolo addosso
+local function Scappano(brain, g, inBase)
+    local mani = brain.Cantieri.Mani
+    for i = 1, table.getn(mani) do
+        local m = mani[i]
+        if not m.PerSe and not m.Fuga and Pressione.InBase(brain, m.Posizione) == inBase then
+            local raggi = Emergenza.Raggi(brain, m.Posizione)
+            local l = m.Lavoro
+            -- chi cammina le bombe le schiva già: dagli aerei scappa solo chi è fermo a costruire
+            local minaccia = Emergenza.Minaccia(brain, m.Posizione, raggi.Lascia, raggi.Aria and l and Consuma(m, l))
+            if minaccia then
+                local resta = l and Resta(l)
+                if not (resta and resta <= FINISCE_E_SCAPPA) and not (inBase and l and g.Tenute[l]) then
+                    Scappa(brain, g, m, minaccia)
+                end
+            end
+        end
+    end
+end
+
+-- Chi sta ancora camminando verso un posto diventato pericoloso non ci arriva
+local function Rinunciano(brain, g)
+    local mani = brain.Cantieri.Mani
+    for i = 1, table.getn(mani) do
+        local m = mani[i]
+        local l = m.Lavoro
+        if l and l.Voce ~= 'Difese' and not Consuma(m, l) then
+            local punto = DoveSta(l)
+            -- un aereo quando ci si arriva è già altrove
+            if Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Lascia, false) then
+                Diario.Scrivi(brain, 'cantieri', string.format('lascia chi=%s chiave=%s perche=pericolo', Nome(m), l.Chiave))
+                Lascia(brain, m)
+                m.Lasciato = g.Tick
+            end
+        end
+    end
+end
+
+local function Rifai(brain, g)
+    g.Libere = Libere(brain)
+    g.Capaci, g.Richiamabili = {}, {}
+    Promesse(brain)
+end
+
+-- Le difese della base: prima i lavori, poi le richieste che non ne hanno ancora uno
+local function ElencoDifese(brain, richieste)
+    local C = brain.Cantieri
+    local difese = {}
+    for i = 1, table.getn(C.Lavori) do
+        local l = C.Lavori[i]
+        if l.Voce == 'Difese' and InCasa(brain, DoveSta(l)) and (l.Mani[1] or not Aspetta(C, l.Chiave)) then
+            table.insert(difese, {
+                Lavoro = l, Blueprint = l.Blueprint, Quota = Quota(l), Occupata = l.Mani[1] ~= nil,
+                Richiesta = { Chiave = l.Chiave, Voce = l.Voce, Lato = l.Lato, Blueprint = l.Blueprint, Lavoro = l },
+            })
+        end
+    end
+    for i = 1, table.getn(richieste) do
+        local r = richieste[i]
+        if r.Voce == 'Difese' and not r.Lavoro and not r.Servita and not Aspetta(C, r.Chiave)
+            and RichiestaInCasa(brain, r) then
+            table.insert(difese, { Richiesta = r, Blueprint = r.Blueprint, Quota = 1 })
+        end
+    end
+    return difese
+end
+
+-- Sotto attacco: si lascia ciò che non si può pagare, e a ciò che si può finire va una mano per volta a turno
+local function Difendono(brain, g, richieste)
+    local difese = ElencoDifese(brain, richieste)
+    Emergenza.Finibili(brain, difese)
+    local turni = {}
+    for i = 1, table.getn(difese) do
+        local d = difese[i]
+        local l = d.Lavoro
+        if d.Tiene and l then g.Tenute[l] = true end
+        if d.Nuove then table.insert(turni, d) end
+    end
+    if not brain.Pressione.Attacco then return end
+
+    for i = 1, table.getn(difese) do
+        local d = difese[i]
+        local l = d.Lavoro
+        if l and not d.Tiene then
+            while l.Mani[1] do
+                local m = l.Mani[1]
+                Diario.Scrivi(brain, 'cantieri', string.format('lascia chi=%s chiave=%s perche=risorse', Nome(m), l.Chiave))
+                Lascia(brain, m, true)
+                m.Libera = true
+            end
+        end
+    end
+    Rifai(brain, g)
+
+    local turno = 0
+    while turni[1] do
+        turno = turno + 1
+        local restano = {}
+        for i = 1, table.getn(turni) do
+            local d = turni[i]
+            local l = d.Richiesta.Lavoro
+            -- gli aiuti solo a cantiere nato: prima non si sa quanto resta, e andrebbero tutti
+            local attende = l and (l.Chiuso or (l.Mani[1] and not l.Bersaglio))
+            if not attende and l and table.getn(l.Mani) >= turno then
+                table.insert(restano, d)
+            elseif not attende and Prova(brain, g, d.Richiesta, 'difese') == 'mano' then
+                -- chi non trova nessuno esce dal giro: i candidati possono solo calare
+                g.Tenute[d.Richiesta.Lavoro] = true
+                table.insert(restano, d)
+            end
+        end
+        turni = restano
     end
 end
 
@@ -958,7 +1219,9 @@ local function Riferisci(brain)
         if conto[stato] then conto[stato] = conto[stato] + 1 end
     end
     local alLavoro, lati = 0, { economia = 0, militare = 0 }
+    local fuga = 0
     for i = 1, table.getn(C.Mani) do
+        if C.Mani[i].Fuga then fuga = fuga + 1 end
         local l = C.Mani[i].Lavoro
         if l then
             alLavoro = alLavoro + 1
@@ -970,9 +1233,9 @@ local function Riferisci(brain)
     table.sort(no)
     for i = 1, table.getn(no) do no[i] = no[i] .. ':' .. C.No[no[i]] end
     Diario.Scrivi(brain, 'cantieri', string.format(
-        'mani=%d/%d lavori=%d posto=%d sospesi=%d orfani=%d economia=%d militare=%d no=%s ms=%.1f',
+        'mani=%d/%d lavori=%d posto=%d sospesi=%d orfani=%d economia=%d militare=%d fuga=%d no=%s ms=%.1f',
         alLavoro, table.getn(C.Mani), table.getn(C.Lavori), conto.posto, conto.sospeso, conto.orfano,
-        lati.economia, lati.militare, no[1] and table.concat(no, ',') or '-', C.Millisecondi))
+        lati.economia, lati.militare, fuga, no[1] and table.concat(no, ',') or '-', C.Millisecondi))
     C.No, C.Millisecondi = {}, 0
 end
 
@@ -981,16 +1244,24 @@ end
 local function Giro(brain)
     local C = brain.Cantieri
     local inizio = GetSystemTimeSecondsOnlyForProfileUse()
-    local g = { Tick = GetGameTick(), Puo = {}, Capaci = {}, Minimo = {}, No = {}, Richiamabili = {} }
+    local g = { Tick = GetGameTick(), Puo = {}, Capaci = {}, Minimo = {}, No = {}, Richiamabili = {}, Tenute = {} }
     Mani(brain)
     Lavori(brain)
+    Emergenza.Aggiorna(brain)
+    Fughe(brain, g)
+    Scappano(brain, g, false)
+    Rinunciano(brain, g)
     local richieste = Abbinamento(brain)
     for i = 1, table.getn(C.Mani) do
         local m = C.Mani[i]
-        m.Libera = not m.Lavoro and m.Unita:IsIdleState()
+        -- chi ha appena lasciato qualcosa nel gioco non risulta ancora fermo
+        m.Libera = not m.Lavoro and not m.Fuga and (m.Lasciato == g.Tick or m.Unita:IsIdleState())
     end
     g.Libere = Libere(brain)
     Promesse(brain)
+    Difendono(brain, g, richieste)
+    Scappano(brain, g, true)
+    Rifai(brain, g)
     Riprendono(brain, g)
     local urgenti, economia, militare = Code(brain, richieste)
     Urgenti(brain, g, urgenti)
@@ -1046,6 +1317,7 @@ function Riserva(brain, unita, vero)
 end
 
 function Crea(brain)
+    Emergenza.Crea(brain)
     brain.Cantieri = {
         Lavori = {}, -- in ordine di Id
         Mani = {}, -- in ordine di EntityId numerico
