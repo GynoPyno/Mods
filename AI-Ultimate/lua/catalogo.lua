@@ -16,7 +16,7 @@ end
 -- Dove si costruisce, a bit: 1 terra, 2 fondale, 4 sott'acqua, 8 acqua. Nel gioco la tabella del .bp diventa un testo:
 -- il nome se lo strato è uno solo, altrimenti il numero ('3' è terra e fondale).
 local STRATI = { Land = 1, Seabed = 2, Sub = 4, Water = 8, Air = 16, Orbit = 32 }
-local function Strati(bp)
+function Strati(bp)
     local v = bp.Physics.BuildOnLayerCaps
     if not v then return 1 end
     return STRATI[v] or tonumber(v) or error('catalogo: strati sconosciuti di ' .. bp.BlueprintId .. ': ' .. tostring(v))
@@ -47,6 +47,36 @@ local function MenoCaro(scelto, id, bp)
         return { Id = id, Massa = massa }
     end
     return scelto
+end
+
+-- A che cosa serve un edificio: vale la prima riga vera. I blueprint delle mod possono non avere tutti i campi.
+function Ruolo(bp)
+    local c = bp.CategoriesHash
+    local vincolo = bp.Physics and bp.Physics.BuildRestriction
+    local energia = bp.Economy and bp.Economy.ProductionPerSecondEnergy
+    local scudo = bp.Defense and bp.Defense.Shield and bp.Defense.Shield.ShieldSize
+    if vincolo == 'RULEUBR_OnMassDeposit' then return 'estrattore' end
+    if vincolo == 'RULEUBR_OnHydrocarbonDeposit' then return 'idrocarburi' end
+    if c.WALL then return 'altro' end
+    if c.ENERGYPRODUCTION and energia and energia > 0 then return 'energia' end
+    if c.MASSFABRICATION then return 'fabbricatore' end
+    if c.ENERGYSTORAGE then return 'magazzino' end
+    if c.MASSSTORAGE then return 'altro' end
+    if c.AIRSTAGINGPLATFORM then return 'altro' end
+    if c.NUKE or (c.STRATEGIC and (c.TECH3 or c.EXPERIMENTAL) and not c.ANTIMISSILE and not c.DIRECTFIRE) then
+        return 'strategica'
+    end
+    if c.FACTORY and c.AIR then return 'aria' end
+    if c.FACTORY then return 'terra' end
+    if c.ENGINEERSTATION then return 'stazione' end
+    if c.DEFENSE and c.DIRECTFIRE then return 'torretta' end
+    if c.ANTIMISSILE and (c.SILO or c.EXPERIMENTAL) then return 'antiatomica' end
+    if c.ANTIMISSILE then return 'antimissile' end
+    if c.ANTIAIR then return 'contraerea' end
+    if c.ARTILLERY or c.TACTICALMISSILEPLATFORM then return 'artiglieria' end
+    if c.SHIELD and not c.ANTINAVY and scudo and scudo > 0 then return 'scudo' end
+    if c.RADAR or c.OMNI then return 'radar' end
+    return 'altro'
 end
 
 function Crea(brain)
