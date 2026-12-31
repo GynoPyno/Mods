@@ -26,11 +26,11 @@ function Crea(brain, scelta)
         -- come si divide la quota militare
         Parti = { terra = 25, aria = 25, mare = 25, difese = 25 },
         -- dal primo che si ferma all'ultimo
-        FermaEnergia = { 'Estrazione', 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Aerei', 'Speciali', 'Fabbriche',
-            'Unita', 'Ingegneri', 'Estrattori', 'AereiDifesa', 'Difese', 'Scudi' },
-        FermaMassaScoperta = { 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Speciali', 'Fabbriche',
-            'Aerei', 'Unita', 'Ingegneri', 'AereiDifesa', 'Difese' },
-        FermaMassaCoperta = { 'Speciali', 'Difese', 'Fabbriche', 'PotenziaMilitare', 'Aerei', 'Unita',
+        FermaEnergia = { 'Estrazione', 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Riparazioni', 'Aerei', 'Speciali',
+            'Fabbriche', 'Unita', 'Ingegneri', 'Estrattori', 'AereiDifesa', 'Difese', 'Scudi' },
+        FermaMassaScoperta = { 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Speciali', 'Riparazioni',
+            'Fabbriche', 'Aerei', 'Unita', 'Ingegneri', 'AereiDifesa', 'Difese' },
+        FermaMassaCoperta = { 'Speciali', 'Difese', 'Fabbriche', 'PotenziaMilitare', 'Riparazioni', 'Aerei', 'Unita',
             'Ingegneri', 'AereiDifesa', 'Crescita', 'PotenziaEconomia' },
     }
 end

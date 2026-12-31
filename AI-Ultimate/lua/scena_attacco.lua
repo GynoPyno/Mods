@@ -384,7 +384,8 @@ local function Fuga(brain)
     end
     Distruggi(carri)
 
-    for _ = 1, 90 do
+    -- chi lo finisce può partire dalla base: a volte la strada da sola prende 40 secondi
+    for _ = 1, 150 do
         Guarda()
         if finito then break end
         Secondo()

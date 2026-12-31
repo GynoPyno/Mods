@@ -1,8 +1,10 @@
--- Che cosa è pericoloso per chi costruisce, dove ci si rifugia e quali difese si possono finire.
+-- Che cosa è pericoloso per chi costruisce, dove ci si rifugia, quali difese si possono finire e che cosa va
+-- riparato o ricaricato.
 -- Qui si legge e si risponde: gli ordini li dà cantieri.lua. Lo stato sta in brain.Emergenza, uno per IA.
 
 local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
+local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
 
 -- si lascia sotto un raggio e si torna sopra uno più largo, per non andare avanti e indietro.
 -- In base gli aerei non contano: basterebbe un bombardiere che gira per fermare tutti.
@@ -17,13 +19,23 @@ local PASSO = 40
 local BORDO = 10
 local MARGINE_DIFESE = 1.5 -- per chi c'è già sopra
 local SECONDI_ENTRATE = 20
+local RIPARA_SOTTO = 0.75 -- della vita; poi si finisce
+local RICARICA_SOTTO = 0.7 -- dello scudo; poi si finisce
+SCUDO_PIENO = 0.98
+local OGNI_EDIFICI = 20 -- tick
+local FORZA_RICARICA = 10000 -- quante mani lo dice il tetto di cantieri.lua, non la forza
 
 -- da est in senso antiorario (la z cresce verso sud)
 local D = 0.70710678
 local DIREZIONI = { { 1, 0 }, { D, -D }, { 0, -1 }, { -D, -D }, { -1, 0 }, { -D, D }, { 0, 1 }, { D, D } }
 
 function Crea(brain)
-    brain.Emergenza = { Pericoli = {} }
+    brain.Emergenza = {
+        Pericoli = {},
+        -- gli edifici con una riparazione o una ricarica aperta: resta aperta finché non sono pieni
+        Ripara = {}, Ricarica = {},
+        ProssimiEdifici = 0,
+    }
 end
 
 function Raggi(brain, posizione)
@@ -155,4 +167,105 @@ function Finibili(brain, difese)
         d.Tiene = d.Nuove or (d.Occupata and m <= MARGINE_DIFESE * massa and e <= MARGINE_DIFESE * energia)
         if d.Tiene then massa, energia = math.max(0, massa - m), math.max(0, energia - e) end
     end
+end
+
+local function InPiedi(u) return not (u:BeenDestroyed() or u.Dead) and u:GetFractionComplete() >= 1 end
+
+-- Gli edifici finiti in base per cui `vale(u, aperto)` è vero, ognuno con il suo numero d'ordine: prima il gruppo,
+-- poi il valore più basso, poi l'EntityId
+local function Cerca(brain, categoria, prima, vale)
+    local aperti = {}
+    for i = 1, table.getn(prima) do aperti[prima[i].Unita] = true end
+    local trovati = {}
+    local unita = brain:GetListOfUnits(categoria, false)
+    for i = 1, table.getn(unita) do
+        local u = unita[i]
+        if InPiedi(u) and Pressione.InBase(brain, u:GetPosition()) then
+            local gruppo, valore = vale(u, aperti[u])
+            if gruppo then
+                table.insert(trovati, { Unita = u, Gruppo = gruppo, Valore = valore, Id = tonumber(u.EntityId) })
+            end
+        end
+    end
+    table.sort(trovati, function(a, b)
+        if a.Gruppo ~= b.Gruppo then return a.Gruppo < b.Gruppo end
+        if a.Valore ~= b.Valore then return a.Valore < b.Valore end
+        return a.Id < b.Id
+    end)
+    return trovati
+end
+
+-- Prima energia e scudi, poi le fabbriche, poi il resto dal più caro
+local function Danneggiato(u, aperto)
+    if u:GetHealth() >= u:GetMaxHealth() * (aperto and 1 or RIPARA_SOTTO) then return nil end
+    local bp = u:GetBlueprint()
+    local c = bp.CategoriesHash
+    local gruppo = c.ENERGYPRODUCTION and 1 or c.SHIELD and 2 or c.FACTORY and 3 or 4
+    return gruppo, -bp.Economy.BuildCostMass
+end
+
+local function Scarico(u, aperto)
+    if not u:ShieldIsOn() then return nil end
+    local quota = u:GetShieldRatio()
+    if quota >= (aperto and SCUDO_PIENO or RICARICA_SOTTO) then return nil end
+    return 1, quota
+end
+
+local function Richiesta(u, tipo, lato, subito, forza)
+    return {
+        Chiave = tipo .. ':' .. u.EntityId, Tipo = tipo, Voce = 'Riparazioni', Lato = lato, Subito = subito,
+        Blueprint = u:GetUnitId(), Bersaglio = u, Forza = forza,
+    }
+end
+
+local function Riparazioni(brain, richieste)
+    local E = brain.Emergenza
+    if GetGameTick() >= E.ProssimiEdifici then
+        E.ProssimiEdifici = GetGameTick() + OGNI_EDIFICI
+        E.Ripara = Cerca(brain, categories.STRUCTURE - categories.WALL, E.Ripara, Danneggiato)
+    end
+    local restano = {}
+    for i = 1, table.getn(E.Ripara) do
+        local u = E.Ripara[i].Unita
+        if InPiedi(u) and u:GetHealth() < u:GetMaxHealth() then
+            table.insert(restano, E.Ripara[i])
+            local c = u:GetBlueprint().CategoriesHash
+            local lato = Memoria.ClasseDi(c) == 'Economia' and 'economia' or 'militare'
+            -- un minuto per la vita che manca: un generatore T3 a metà non deve portarsi via la base intera
+            local forza = u:GetBlueprint().Economy.BuildTime * (1 - u:GetHealth() / u:GetMaxHealth()) / 60
+            table.insert(richieste,
+                Richiesta(u, 'ripara', lato, (c.ENERGYPRODUCTION or c.SHIELD) and true or false, forza))
+        end
+    end
+    E.Ripara = restano
+end
+
+local function HaT3(brain)
+    local mani = brain.Cantieri.Mani
+    for i = 1, table.getn(mani) do
+        if mani[i].Livello >= 3 and InPiedi(mani[i].Unita) then return true end
+    end
+    return false
+end
+
+local function Ricariche(brain, richieste)
+    local E = brain.Emergenza
+    E.Ricarica = Cerca(brain, categories.STRUCTURE * categories.SHIELD, E.Ricarica, Scarico)
+    local manca = brain.Bilancio.Manca
+    if manca == 'energia' or manca == 'tutto' or not HaT3(brain) then return end
+    for i = 1, table.getn(E.Ricarica) do
+        table.insert(richieste, Richiesta(E.Ricarica[i].Unita, 'ricarica', 'militare', true, FORZA_RICARICA))
+    end
+end
+
+-- Che cosa va riparato (a base tranquilla) o ricaricato (sotto attacco) adesso, in ordine
+function Richieste(brain)
+    local richieste = {}
+    if brain.Pressione.Attacco then
+        Ricariche(brain, richieste)
+    else
+        brain.Emergenza.Ricarica = {}
+        Riparazioni(brain, richieste)
+    end
+    return richieste
 end

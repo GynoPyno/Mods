@@ -30,7 +30,7 @@ local UNITA = categories.STRUCTURE + categories.ENGINEER + categories.COMMAND + 
 local VOCI = {
     Speciali = true, Energia = true, PotenziaEconomia = true, PotenziaMilitare = true, Estrattori = true,
     Crescita = true, Difese = true, Fabbriche = true, Ingegneri = true, AereiDifesa = true, Aerei = true,
-    Unita = true, Scudi = true,
+    Unita = true, Scudi = true, Riparazioni = true,
 }
 local LATI = { economia = true, militare = true }
 
@@ -85,11 +85,16 @@ function Voce(brain, unita)
     if stato == 'Estrattore' then return 'Estrazione', 'economia' end
     if stato == 'Enhancing' then return 'Speciali', 'militare' end
     local bersaglio = unita:GetFocusUnit()
-    if not bersaglio or Morta(bersaglio) or bersaglio:GetFractionComplete() >= 1 then return nil end
+    if not bersaglio or Morta(bersaglio) then return nil end
 
     local c = bersaglio:GetBlueprint().CategoriesHash
     local classe = Memoria.ClasseDi(c)
     local lato = classe == 'Economia' and 'economia' or 'militare'
+    -- su un edificio finito si ripara o si ricarica: un consumo che si può fermare
+    if bersaglio:GetFractionComplete() >= 1 then
+        if stato == 'Repairing' and c.STRUCTURE then return 'Riparazioni', lato end
+        return nil
+    end
     -- gli scudi antiatomici delle mod sono EXPERIMENTAL, ma sono difese
     if c.STRUCTURE and c.SHIELD and c.DEFENSE and not (c.STRATEGIC or c.FACTORY or c.ENERGYPRODUCTION) then
         if stato ~= 'Upgrading' then return 'Difese', lato end
@@ -287,7 +292,10 @@ local function Pulisci(brain, intoccabili, ripartiti, energia, massa)
                 intoccabili[u] = true
             else
                 local stato = StatoDi(u)
-                if stato ~= fermo.Stato or BersaglioDi(u, stato) ~= fermo.Bersaglio or not Voce(brain, u) then
+                local voce = Voce(brain, u)
+                -- chi aiutava un cantiere ormai finito non diventa una riparazione ferma
+                if stato ~= fermo.Stato or BersaglioDi(u, stato) ~= fermo.Bersaglio or not voce
+                    or (voce == 'Riparazioni') ~= (fermo.Voce == 'Riparazioni') then
                     Accendi(u, fermo.Stato)
                     intoccabili[u] = true
                     Conta(ripartiti, fermo.Voce)
@@ -305,7 +313,8 @@ local function Pulisci(brain, intoccabili, ripartiti, energia, massa)
 end
 
 local function Raccogli(brain, fermoDi)
-    local lavori, per = {}, {}
+    -- le riparazioni a parte: chi ricarica uno scudo ha per bersaglio l'edificio che è già il lavoro 'Scudi'
+    local lavori, per, riparati = {}, {}, {}
     local unita = brain:GetListOfUnits(UNITA, false)
     for i = 1, table.getn(unita) do
         local u = unita[i]
@@ -318,15 +327,16 @@ local function Raccogli(brain, fermoDi)
                 local stato = StatoDi(u)
                 local bersaglio = BersaglioDi(u, stato)
                 local chiave = bersaglio or u
-                local lavoro = per[chiave]
+                local gruppo = voce == 'Riparazioni' and riparati or per
+                local lavoro = gruppo[chiave]
                 if not lavoro then
                     lavoro = {
                         Unita = {}, Bersaglio = bersaglio, Voce = voce, Lato = lato,
                         Energia = 0, Massa = 0, EnergiaAccesa = 0, MassaAccesa = 0,
-                        Avanzato = bersaglio and bersaglio:GetFractionComplete() or 0,
+                        Avanzato = bersaglio and voce ~= 'Riparazioni' and bersaglio:GetFractionComplete() or 0,
                         Fermo = false, Id = tonumber(chiave.EntityId),
                     }
-                    per[chiave] = lavoro
+                    gruppo[chiave] = lavoro
                     table.insert(lavori, lavoro)
                 end
                 table.insert(lavoro.Unita, u)
@@ -792,7 +802,8 @@ function Permesso(brain, lavoro)
     local massa = Conto(brain, 'MASS')
     -- sotto attacco il resto si comincia solo se, pagato lui e le difese in corso, ne resta per altre difese: un minuto
     -- di entrate, ma con tante entrate bastano 5.000 (a 775 al secondo un minuto erano 46.500, e 16.000 restavano fermi)
-    if p.Attacco and not (voce == 'Estrattori' or voce == 'Difese' or voce == 'AereiDifesa' or voce == 'Unita')
+    if p.Attacco and not (voce == 'Estrattori' or voce == 'Difese' or voce == 'AereiDifesa' or voce == 'Unita'
+            or voce == 'Riparazioni')
         and massa.Scorta - lavoro.Costo - b.MancaDifese < math.min(RISERVA_DIFESE, 60 * massa.Entrata) then
         return false, 'attacco'
     end

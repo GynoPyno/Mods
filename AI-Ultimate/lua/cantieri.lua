@@ -1,5 +1,6 @@
 -- Chi costruisce: dà gli ordini a ingegneri e comandante. L'economia dice che cosa serve, la base dove.
 -- Un lavoro è un edificio solo, dal posto alla fine: le mani si attaccano e si staccano, il lavoro resta.
+-- Con un `Tipo` ('ripara' o 'ricarica') l'edificio è già finito; senza, è un cantiere.
 -- Si scorrono solo liste: le tabelle con le unità come chiavi servono solo a cercare.
 
 local Base = import('/mods/AI-Ultimate/lua/base.lua')
@@ -39,6 +40,7 @@ local PER_POSTO = 0.2 -- secondi: quanto vale essere un posto più avanti nella 
 local RESTANO = 3 -- mani che restano in base, quando ce ne sono abbastanza
 local LIBERE_DALLA_REGOLA = 4 -- fino a tante vanno dove serve
 local AIUTANTI = { TECH2 = 2, TECH3 = 4 }
+local COSTO_RIPARAZIONE = 0.75 -- repairRatio di Unit.lua, anche per la ricarica di uno scudo
 
 local MANI = categories.ENGINEER * categories.MOBILE + categories.COMMAND + categories.SUBCOMMANDER - categories.POD
 
@@ -49,18 +51,32 @@ local function Distanza(a, b) return VDist2(a[1], a[3], b[1], b[3]) end
 local function Copia(p) return { p[1], p[2], p[3] } end
 local function Nome(m) return m.UnitId .. '/' .. m.Unita.EntityId end
 
-function Consumi(costruttore, id, voce, lato, quota)
+function Consumi(costruttore, id, voce, lato, quota, tipo)
     local economia = __blueprints[id].Economy
     local tempo, energia, massa = import('/lua/game.lua').GetConstructEconomyModel(costruttore, economia)
+    local parte = tipo and COSTO_RIPARAZIONE or 1
     return {
-        Voce = voce, Lato = lato, Massa = massa / tempo, Energia = energia / tempo,
-        Mantenimento = economia.MaintenanceConsumptionPerSecondEnergy or 0, Costo = massa * (quota or 1),
+        Voce = voce, Lato = lato, Massa = parte * massa / tempo, Energia = parte * energia / tempo,
+        -- un edificio finito il suo mantenimento lo consuma già
+        Mantenimento = not tipo and economia.MaintenanceConsumptionPerSecondEnergy or 0,
+        Costo = parte * massa * (quota or 1),
     }
 end
 
+-- quanto manca, da 1 a 0
 local function Quota(l)
-    if l.Bersaglio then return 1 - l.Bersaglio:GetFractionComplete() end
-    return 1
+    local b = l.Bersaglio
+    if not b then return 1 end
+    if l.Tipo == 'ripara' then return 1 - b:GetHealth() / b:GetMaxHealth() end
+    if l.Tipo == 'ricarica' then return 1 - b:GetShieldRatio() end
+    return 1 - b:GetFractionComplete()
+end
+
+local function Finito(l)
+    local b = l.Bersaglio
+    if l.Tipo == 'ripara' then return b:GetHealth() >= b:GetMaxHealth() end
+    if l.Tipo == 'ricarica' then return b:GetShieldRatio() >= Emergenza.SCUDO_PIENO end
+    return Finita(b)
 end
 
 ------------------------------------------------------------------------------------------------
@@ -70,7 +86,7 @@ local function Apri(C, r, stato)
     C.Prossimo = C.Prossimo + 1
     local l = {
         Id = C.Prossimo, Chiave = r.Chiave, Blueprint = r.Blueprint, Voce = r.Voce, Lato = r.Lato,
-        Forza = r.Forza, Da = r.Da, Mani = {}, Stato = stato, Massimo = 0, Visto = GetGameTick(),
+        Forza = r.Forza, Da = r.Da, Tipo = r.Tipo, Mani = {}, Stato = stato, Massimo = 0, Visto = GetGameTick(),
     }
     table.insert(C.Lavori, l)
     return l
@@ -105,9 +121,9 @@ local function Chiudi(brain, l, motivo)
     local C = brain.Cantieri
     local tick = GetGameTick()
     -- 'perso': un posto colpito da qualcosa che non si vede verrebbe rifatto all'infinito. Non l'energia: la chiave
-    -- del generatore è una sola, e fermarla ferma tutto.
+    -- del generatore è una sola, e fermarla ferma tutto. Nemmeno la ricarica: lo scudo che cade è quello più colpito.
     if motivo == 'fallito' or motivo == 'bloccato' or motivo == 'senza posto'
-        or (motivo == 'perso' and l.Voce ~= 'Energia') then
+        or (motivo == 'perso' and l.Voce ~= 'Energia' and not l.Tipo) then
         Attendi(C, l.Chiave)
     elseif motivo == 'fatto' then
         C.Falliti[l.Chiave] = nil
@@ -140,7 +156,8 @@ end
 local function Lascia(brain, m, senzaSospeso)
     local l = m.Lavoro
     Stacca(l, m)
-    local altro = senzaSospeso or (m.Sospeso and m.Sospeso ~= l and m.Sospeso.Stato == 'sospeso')
+    -- una riparazione lasciata non è di nessuno: se serve ancora la richiesta c'è
+    local altro = senzaSospeso or l.Tipo or (m.Sospeso and m.Sospeso ~= l and m.Sospeso.Stato == 'sospeso')
     if not altro then m.Sospeso = l end
     if not l.Mani[1] then
         if not altro then
@@ -248,9 +265,12 @@ local function LivelloMinimo(brain, g, id)
 end
 
 -- niente mani sotto i colpi, se non per difendersi. In base conta solo chi è vicino davvero.
-local function Sicuro(brain, voce, punto)
+local function Sicuro(brain, voce, punto, tipo)
     if voce == 'Difese' then return true end
-    if Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Torna, false, true) then return false end
+    local raggi = Emergenza.Raggi(brain, punto)
+    -- una ricarica serve sotto attacco: col raggio largo non si farebbe mai
+    local raggio = tipo == 'ricarica' and raggi.Lascia or raggi.Torna
+    if Emergenza.Minaccia(brain, punto, raggio, false, true) then return false end
     return Pressione.InBase(brain, punto) or not Pressione.SottoAttacco(brain, punto)
 end
 
@@ -327,7 +347,13 @@ local function Resta(l)
         local sua = Consuma(m, l) and 0 or math.max(0, m.Arrivo - tick) / 10
         if not attesa or sua < attesa then attesa = sua end
     end
-    return attesa + (1 - l.Bersaglio:GetFractionComplete()) * __blueprints[l.Blueprint].Economy.BuildTime / forza
+    local bp = __blueprints[l.Blueprint]
+    if l.Tipo == 'ricarica' then
+        -- chi ricarica si aggiunge a quello che lo scudo recupera da solo
+        local s = bp.Defense.Shield
+        return attesa + Quota(l) * s.ShieldMaxHealth / (s.ShieldRegenRate * (1 + forza / s.RegenAssistMult))
+    end
+    return attesa + Quota(l) * bp.Economy.BuildTime / forza
 end
 
 local function Promesse(brain)
@@ -509,8 +535,11 @@ local function Procede(brain, l)
     local tick = GetGameTick()
     if not l.Bersaglio and l.Partito then Nascita(brain, l) end
     if l.Bersaglio then
-        if not Viva(l.Bersaglio) then return Chiudi(brain, l, 'perso') end
-        if Finita(l.Bersaglio) then return Chiudi(brain, l, 'fatto') end
+        if not Viva(l.Bersaglio) or (l.Tipo == 'ricarica' and not l.Bersaglio:ShieldIsOn()) then
+            return Chiudi(brain, l, 'perso')
+        end
+        if Finito(l) then return Chiudi(brain, l, 'fatto') end
+        if l.Tipo and tick - l.Visto > SENZA_RICHIESTA then return Chiudi(brain, l, 'annullato') end
     else
         if l.DaBase then
             ChiediPosto(brain, l)
@@ -550,7 +579,9 @@ local function Aggiungi(C, lista, r, nome, scritto)
         return
     end
     local bersaglio = r.Bersaglio
-    if bersaglio then
+    if r.Tipo then
+        if not Viva(bersaglio) then return end
+    elseif bersaglio then
         if not Viva(bersaglio) then
             bersaglio = nil
         elseif Finita(bersaglio) then
@@ -562,7 +593,7 @@ local function Aggiungi(C, lista, r, nome, scritto)
     table.insert(lista, {
         Chiave = r.Chiave, Voce = r.Voce, Lato = r.Lato, Blueprint = r.Blueprint, Bersaglio = bersaglio,
         Posizione = r.Posizione, Posizioni = r.Posizioni, Forza = r.Forza or __blueprints[r.Blueprint].Economy.BuildTime / 60,
-        Da = nome, Scritto = scritto,
+        Da = nome, Scritto = scritto, Tipo = r.Tipo, Subito = r.Subito,
     })
 end
 
@@ -577,6 +608,8 @@ local function Richieste(brain)
             Aggiungi(C, lista, elenco.Richieste[j], elenco.Nome, elenco.Tick)
         end
     end
+    local riparare = Emergenza.Richieste(brain)
+    for i = 1, table.getn(riparare) do Aggiungi(C, lista, riparare[i], nil, GetGameTick()) end
     return lista
 end
 
@@ -600,7 +633,7 @@ local function PerBersaglio(C, richieste, conChiave)
         if r.Bersaglio and not r.Lavoro and not r.Servita then
             for j = 1, table.getn(C.Lavori) do
                 local l = C.Lavori[j]
-                if l.Bersaglio == r.Bersaglio then
+                if l.Bersaglio == r.Bersaglio and l.Tipo == r.Tipo then
                     if Libero(l) then
                         if not conChiave or l.Chiave == r.Chiave then Abbina(r, l) end
                     elseif not conChiave then
@@ -619,8 +652,8 @@ local function PerChiave(brain, richieste)
         if not r.Lavoro and not r.Servita then
             for j = 1, table.getn(C.Lavori) do
                 local l = C.Lavori[j]
-                if Libero(l) and l.Chiave == r.Chiave
-                    and (not l.Bersaglio or r.Da or r.Posizioni or l.Nato > r.Scritto) then
+                if Libero(l) and l.Chiave == r.Chiave and l.Tipo == r.Tipo
+                    and (l.Tipo or not l.Bersaglio or r.Da or r.Posizioni or l.Nato > r.Scritto) then
                     local suo = r.Posizione or r.Posizioni or r.Bersaglio
                     if l.Partito or l.Bersaglio then
                         Abbina(r, l)
@@ -696,7 +729,7 @@ local function Abbinamento(brain)
         local r = richieste[i]
         if r.Bersaglio and not r.Lavoro and not r.Servita then
             for j = 1, table.getn(C.Lavori) do
-                if C.Lavori[j].Bersaglio == r.Bersaglio then r.Servita = true end
+                if C.Lavori[j].Bersaglio == r.Bersaglio and C.Lavori[j].Tipo == r.Tipo then r.Servita = true end
             end
             if not r.Servita then
                 local l = Apri(C, r, 'orfano')
@@ -835,10 +868,10 @@ end
 
 -- Con `richiama` ('crescita' o 'pochi') si guarda anche chi lavora già: vince solo se arriva molto prima di chi è libero.
 -- Con 'difese' vince chi arriva prima, libero o no.
-local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
+local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio, tipo)
     local sicuri = {}
     for i = 1, table.getn(punti) do
-        if Sicuro(brain, voce, punti[i]) then table.insert(sicuri, punti[i]) end
+        if Sicuro(brain, voce, punti[i], tipo) then table.insert(sicuri, punti[i]) end
     end
     if not sicuri[1] then return nil end
     local m, punto, tempo = Scegli(brain, g, sicuri, g.Libere, id, raggio, spazio)
@@ -855,15 +888,19 @@ local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
 end
 
 -- Per ultimo: chiedere il permesso lascia traccia nel bilancio
-local function Negato(g, id, m) return g.No[id] ~= nil and g.No[id][m.UnitId] == true end
+-- un no per costruire un edificio non è un no per ripararlo
+local function ChiaveNo(id, tipo) return tipo and id .. '/' .. tipo or id end
 
-local function Permesso(brain, g, m, voce, lato, id, quota)
-    if Negato(g, id, m) then return nil end
-    local consumi = Consumi(m.Unita, id, voce, lato, quota)
+local function Negato(g, chiave, m) return g.No[chiave] ~= nil and g.No[chiave][m.UnitId] == true end
+
+local function Permesso(brain, g, m, voce, lato, id, quota, tipo)
+    local chiave = ChiaveNo(id, tipo)
+    if Negato(g, chiave, m) then return nil end
+    local consumi = Consumi(m.Unita, id, voce, lato, quota, tipo)
     local si, motivo = Bilancio.Permesso(brain, consumi)
     if si then return consumi end
-    g.No[id] = g.No[id] or {}
-    g.No[id][m.UnitId] = true
+    g.No[chiave] = g.No[chiave] or {}
+    g.No[chiave][m.UnitId] = true
     local no = brain.Cantieri.No
     no[motivo] = (no[motivo] or 0) + 1
     return nil
@@ -882,12 +919,49 @@ local function Aspetta(C, chiave)
     return f ~= nil and GetGameTick() < f.Riprova
 end
 
+-- Quante mani ricaricano, e quante al massimo: metà di quelle in base, almeno una
+local function Ricaricano(brain)
+    local mani = brain.Cantieri.Mani
+    local casa, sopra = 0, 0
+    for i = 1, table.getn(mani) do
+        local m = mani[i]
+        if Viva(m.Unita) then
+            if m.InCasa then casa = casa + 1 end
+            if m.Lavoro and m.Lavoro.Tipo == 'ricarica' then sopra = sopra + 1 end
+        end
+    end
+    return sopra, math.max(1, math.floor(casa / 2))
+end
+
+local function CiSta(brain)
+    local sopra, tetto = Ricaricano(brain)
+    return sopra < tetto
+end
+
+-- le mani in base calano anche a ricarica avviata: chi è di troppo lascia
+local function Sfoltisci(brain, g)
+    local sopra, tetto = Ricaricano(brain)
+    local mani = brain.Cantieri.Mani
+    for i = table.getn(mani), 1, -1 do
+        local m = mani[i]
+        if sopra <= tetto then return end
+        if m.Lavoro and m.Lavoro.Tipo == 'ricarica' and Viva(m.Unita) then
+            Diario.Scrivi(brain, 'cantieri', string.format('lascia chi=%s chiave=%s perche=troppi', Nome(m), m.Lavoro.Chiave))
+            Lascia(brain, m)
+            m.Lasciato = g.Tick
+            sopra = sopra - 1
+        end
+    end
+end
+
 -- Manda una mano a una richiesta che ne ha bisogno. 'posto' se intanto si è solo chiesto il punto.
 local function Prova(brain, g, r, richiama)
     local C = brain.Cantieri
     if Aspetta(C, r.Chiave) then return nil end
     local l = r.Lavoro
     local id = l and l.Blueprint or r.Blueprint
+    local tipo = l and l.Tipo
+    if tipo == 'ricarica' and not CiSta(brain) then return nil end
     local punti = {}
     if l then
         if l.Stato == 'posto' then return nil end
@@ -908,9 +982,9 @@ local function Prova(brain, g, r, richiama)
     if not punti[1] then return nil end
 
     local capace = id
-    if richiama == 'difese' and l and l.Bersaglio then capace = nil end -- riparare può chiunque
-    local m, punto = Migliore(brain, g, r.Voce, punti, richiama, capace)
-    if not m or Negato(g, id, m) then return nil end
+    if tipo or (richiama == 'difese' and l and l.Bersaglio) then capace = nil end -- riparare può chiunque
+    local m, punto = Migliore(brain, g, r.Voce, punti, richiama, capace, nil, nil, tipo)
+    if not m or Negato(g, ChiaveNo(id, tipo), m) then return nil end
     -- niente aiuti che arrivano a lavoro finito
     local resta = l and Resta(l)
     if resta and Strada(m, Distanza(m.Posizione, punto)) + MARGINE_AIUTO >= resta then return nil end
@@ -920,7 +994,7 @@ local function Prova(brain, g, r, richiama)
         if l then Chiudi(brain, l, l.DaBase and 'fallito' or 'annullato') end
         return nil
     end
-    local consumi = Permesso(brain, g, m, r.Voce, r.Lato, id, l and Quota(l))
+    local consumi = Permesso(brain, g, m, r.Voce, r.Lato, id, l and Quota(l), tipo)
     if not consumi then return nil end
     if not l then
         l = Apri(C, r, 'pronto')
@@ -934,16 +1008,16 @@ end
 -- Un aiuto su un cantiere, finché chi c'è sopra o ci sta andando non supera Forza. La prima mano entra sempre:
 -- un lavoro lasciato da un richiamato lo riprende chi non ha altro da fare. Riparare può chiunque.
 local function Aiuta(brain, g, l, richiama)
-    if Aspetta(brain.Cantieri, l.Chiave) then return end
+    if Aspetta(brain.Cantieri, l.Chiave) or (l.Tipo == 'ricarica' and not CiSta(brain)) then return end
     local forza = 0
     for i = 1, table.getn(l.Mani) do forza = forza + l.Mani[i].Unita:GetBuildRate() end
     local punti = { l.Bersaglio:GetPosition() }
-    local m = Migliore(brain, g, l.Voce, punti, richiama, nil, RAGGIO_AIUTI, l.Mani[1] and l.Forza - forza)
+    local m = Migliore(brain, g, l.Voce, punti, richiama, nil, RAGGIO_AIUTI, l.Mani[1] and l.Forza - forza, l.Tipo)
     if not m then return end
     -- chi arriverebbe a lavoro quasi finito non parte; un cantiere senza nessuno sopra si riprende sempre
     local resta = Resta(l)
     if resta and Strada(m, Distanza(m.Posizione, punti[1])) + MARGINE_AIUTO >= resta then return end
-    local consumi = Permesso(brain, g, m, l.Voce, l.Lato, l.Blueprint, Quota(l))
+    local consumi = Permesso(brain, g, m, l.Voce, l.Lato, l.Blueprint, Quota(l), l.Tipo)
     if consumi then Manda(brain, g, m, l, punti[1], consumi, 'aiuta') end
 end
 
@@ -988,7 +1062,7 @@ local function Code(brain, richieste)
     local lavori = brain.Cantieri.Lavori
     for i = 1, table.getn(lavori) do
         local l = lavori[i]
-        if Libero(l) and l.Bersaglio and DaServire(l) then
+        if Libero(l) and l.Bersaglio and not l.Tipo and DaServire(l) then
             table.insert(tutte, {
                 Chiave = l.Chiave, Voce = l.Voce, Lato = l.Lato, Blueprint = l.Blueprint, Forza = l.Forza, Lavoro = l,
             })
@@ -1001,7 +1075,7 @@ local function Code(brain, richieste)
     for i = 1, table.getn(tutte) do
         local r = tutte[i]
         if not (brain.Pressione.Attacco and r.Voce == 'Difese' and RichiestaInCasa(brain, r)) then
-            local lista = Urgente(brain, r.Voce) and urgenti or r.Lato == 'economia' and economia or militare
+            local lista = (r.Subito or Urgente(brain, r.Voce)) and urgenti or r.Lato == 'economia' and economia or militare
             table.insert(lista, r)
         end
     end
@@ -1012,14 +1086,15 @@ local function Urgenti(brain, g, urgenti)
     for i = 1, table.getn(urgenti) do
         local r = urgenti[i]
         local l = r.Lavoro
-        -- gli aiuti a un generatore si scelgono qui, richiamabili comprese
-        if l and r.Voce == 'Energia' then l.Urgente = g.Tick end
+        local subito = r.Voce == 'Energia' or r.Subito
+        -- gli aiuti a generatori, scudi e riparazioni urgenti si scelgono qui, richiamabili comprese
+        if l and subito then l.Urgente = g.Tick end
         if not l or (not l.Chiuso and DaServire(l)) then
             local pochi = r.Voce == 'Energia'
                 and (r.Posizione or LivelloMinimo(brain, g, l and l.Blueprint or r.Blueprint) > 1)
             Prova(brain, g, r, pochi and 'pochi' or 'crescita')
-            if r.Lavoro and r.Voce == 'Energia' then r.Lavoro.Urgente = g.Tick end
-        elseif r.Voce == 'Energia' and not l.Chiuso and l.Bersaglio then
+            if r.Lavoro and subito then r.Lavoro.Urgente = g.Tick end
+        elseif subito and not l.Chiuso and l.Bersaglio then
             Aiuta(brain, g, l, 'crescita')
         end
     end
@@ -1053,10 +1128,10 @@ local function Comoda(brain, g, lista, m)
         if not minimo or costo < minimo then
             local l = r.Lavoro
             local id = l and l.Blueprint or r.Blueprint
-            local no = g.No[id]
+            local no = g.No[ChiaveNo(id, l and l.Tipo)]
             if not (no and no[tipo]) and (not l or (not l.Chiuso and DaServire(l)))
                 -- il posto in base si chiede anche se chi è libero non la sa fare: intanto lo si trova
-                and (not (l or r.Posizione or r.Posizioni) or Puo(g, m, id)) then
+                and (not (l or r.Posizione or r.Posizioni) or (l and l.Tipo) or Puo(g, m, id)) then
                 scelta, indice, minimo = r, i, costo
             end
         end
@@ -1072,6 +1147,7 @@ local function Uscirebbe(brain, m, da, a)
 end
 
 local function Scambia(brain, g, n, suo)
+    if suo.Tipo then return end
     local dove = DoveSta(suo)
     local sua = Strada(n, Distanza(n.Posizione, dove))
     if n.Comandante or 2 * sua <= VANTAGGIO_RICHIAMO then return end
@@ -1144,7 +1220,8 @@ local function Aiuti(brain, g)
     for i = 1, table.getn(brain.Cantieri.Lavori) do lista[i] = brain.Cantieri.Lavori[i] end
     for i = 1, table.getn(lista) do
         local l = lista[i]
-        if l.Bersaglio and not l.Chiuso and l.Urgente ~= g.Tick then
+        -- una riparazione che nessuno chiede più sta per chiudersi
+        if l.Bersaglio and not l.Chiuso and l.Urgente ~= g.Tick and not (l.Tipo and Libero(l)) then
             if not g.Libere[1] then return end
             if not Gestita(brain, l.Voce, DoveSta(l)) then Aiuta(brain, g, l, false) end
         end
@@ -1454,6 +1531,10 @@ local function Riferisci(brain)
         local stato = C.Lavori[i].Stato
         if conto[stato] then conto[stato] = conto[stato] + 1 end
     end
+    local ripara = 0
+    for i = 1, table.getn(C.Lavori) do
+        if C.Lavori[i].Tipo == 'ripara' then ripara = ripara + 1 end
+    end
     local alLavoro, lati = 0, { economia = 0, militare = 0 }
     local fuga = 0
     for i = 1, table.getn(C.Mani) do
@@ -1469,8 +1550,8 @@ local function Riferisci(brain)
     table.sort(no)
     for i = 1, table.getn(no) do no[i] = no[i] .. ':' .. C.No[no[i]] end
     Diario.Scrivi(brain, 'cantieri', string.format(
-        'mani=%d/%d lavori=%d posto=%d sospesi=%d orfani=%d economia=%d militare=%d fuga=%d no=%s ms=%.1f',
-        alLavoro, table.getn(C.Mani), table.getn(C.Lavori), conto.posto, conto.sospeso, conto.orfano,
+        'mani=%d/%d lavori=%d posto=%d sospesi=%d orfani=%d ripara=%d economia=%d militare=%d fuga=%d no=%s ms=%.1f',
+        alLavoro, table.getn(C.Mani), table.getn(C.Lavori), conto.posto, conto.sospeso, conto.orfano, ripara,
         lati.economia, lati.militare, fuga, no[1] and table.concat(no, ',') or '-', C.Millisecondi))
     C.No, C.Millisecondi = {}, 0
 end
@@ -1491,6 +1572,7 @@ local function Giro(brain)
     Scappano(brain, g, false)
     Rinunciano(brain, g)
     local richieste = Abbinamento(brain)
+    Sfoltisci(brain, g)
     for i = 1, table.getn(C.Mani) do
         local m = C.Mani[i]
         -- chi ha appena lasciato qualcosa nel gioco non risulta ancora fermo
