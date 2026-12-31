@@ -204,9 +204,13 @@ local function Danneggiato(u, aperto)
     return gruppo, -bp.Economy.BuildCostMass
 end
 
+-- Non Unit:GetShieldRatio(): nella simulazione vuole un argomento in più che la documentazione non dice, e l'errore
+-- ha ucciso il thread dei cantieri al primo attacco (partite `attacco2` e `attacco3`)
+function QuotaScudo(u) return u.MyShield:GetHealth() / u.MyShield:GetMaxHealth() end
+
 local function Scarico(u, aperto)
     if not u:ShieldIsOn() then return nil end
-    local quota = u:GetShieldRatio()
+    local quota = QuotaScudo(u)
     if quota >= (aperto and SCUDO_PIENO or RICARICA_SOTTO) then return nil end
     return 1, quota
 end

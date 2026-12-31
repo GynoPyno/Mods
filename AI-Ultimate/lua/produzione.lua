@@ -4,6 +4,7 @@
 
 local Catalogo = import('/mods/AI-Ultimate/lua/catalogo.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
+local Recupero = import('/mods/AI-Ultimate/lua/recupero.lua')
 local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 
@@ -398,11 +399,14 @@ local function Fabbriche(brain, perZona, costruite)
             P.Chieste[zona], chiesta, cambiate = nil, nil, true
         end
         local finite = perZona[zona]
-        local quante = table.getn(finite) + costruite[zona]
+        -- quelle che recupero.lua sta rifacendo contano già, o ne nascerebbero due
+        local inAttesa = Recupero.InAttesa(brain, zona)
+        local quante = table.getn(finite) + costruite[zona] + inAttesa
         if chiesta and not Nata(brain, chiesta.Chiave) then quante = quante + 1 end
 
         -- il tetto vale per le T1: le altre sono T1 potenziate
-        local t1, soloSupporto = costruite[zona], finite[1] ~= nil and costruite[zona] == 0
+        local t1 = costruite[zona] + inAttesa
+        local soloSupporto = finite[1] ~= nil and costruite[zona] == 0 and inAttesa == 0
         for j = 1, table.getn(finite) do
             local c = finite[j]:GetBlueprint().CategoriesHash
             if not (c.TECH2 or c.TECH3) then t1 = t1 + 1 end

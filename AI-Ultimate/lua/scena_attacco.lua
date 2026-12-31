@@ -2,6 +2,7 @@
 -- Ogni pezzo parte al suo secondo dall'inizio, o subito se il precedente ha sforato.
 
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
+local Emergenza = import('/mods/AI-Ultimate/lua/emergenza.lua')
 local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 local Tabelle = import('/mods/AI-Ultimate/lua/scena_base.lua')
@@ -99,7 +100,7 @@ local function LaBase(brain, scena)
     local fazione = brain:GetFactionIndex()
     local E = Tabelle.EDIFICI
     local lista = {
-        { E['1101'] }, { E['1101'] }, { E['1101'] }, { E['1101'] },
+        { E['1101'], 'vecchio' }, { E['1101'] }, { E['1101'] }, { E['1101'] },
         { E['1301'], 'generatore' }, { E['1301'] },
         { E['4202'], 1 }, { E['4202'], 2 }, { E['4202'], 3 },
         { E['0101'], 'fabbrica' }, { RADAR }, { E['2301'] }, { E['2301'] },
@@ -153,6 +154,7 @@ end
 local function Stato(u)
     if Viva(u) then
         if u:IsUnitState('Repairing') then return 'Repairing' end
+        if u:IsUnitState('Reclaiming') then return 'Reclaiming' end
         if u:IsUnitState('Guarding') then return 'Guarding' end
     end
     return '-'
@@ -243,6 +245,44 @@ local function Ripara(brain, scena)
             Cantieri.Riserva(brain, scena.Riservati[i], false)
             scena.Riservati[i]:Destroy()
         end
+    end
+end
+
+-- Un nostro generatore finito, recuperato da un T1: quanta massa rende, e che cosa succede a vita e completamento
+local function Recupera(brain, scena)
+    local vecchio = scena.vecchio
+    if not Viva(vecchio) then
+        Saltato(brain, 'recupera', 'niente da recuperare')
+        return
+    end
+    local p = vecchio:GetPosition()
+    local u = Crea(brain, INGEGNERI_T1[brain:GetFactionIndex()], p[1] + 4, p[3])
+    if not Viva(u) then
+        Saltato(brain, 'recupera', 'ingegneri distrutti')
+        return
+    end
+    Cantieri.Riserva(brain, u, true)
+    -- in `attacco3` un ingegnere dell'IA lo riparava mentre questo lo recuperava
+    local riparare = Emergenza.Richieste
+    Emergenza.Richieste = function() return {} end
+    Secondo()
+    local prima = brain:GetArmyStat('Economy_Reclaimed_Mass', 0).Value
+    if Viva(vecchio) and Viva(u) then IssueReclaim({ u }, vecchio) end
+    local dopo = 0
+    for secondi = 1, 20 do
+        Secondo()
+        Scrivi(brain, string.format('recupera secondi=%d vita=%s completo=%s stato=%s lui=%s massa=%d', secondi, Percento(vecchio),
+            Viva(vecchio) and tostring(Intero(100 * vecchio:GetFractionComplete())) or '-', Stato(u),
+            Viva(u) and SiNo(u:GetFocusUnit() == vecchio) or '-',
+            Intero(brain:GetArmyStat('Economy_Reclaimed_Mass', 0).Value - prima)))
+        -- la massa arriva alla fine: qualche secondo in più per vederla tutta
+        if not Viva(vecchio) then dopo = dopo + 1 end
+        if dopo == 4 then break end
+    end
+    Emergenza.Richieste = riparare
+    if Viva(u) then
+        Cantieri.Riserva(brain, u, false)
+        u:Destroy()
     end
 end
 
@@ -461,11 +501,22 @@ local function Attacco(brain, scena)
     end
     Carica(carri, casa)
 
+    -- in `attacco2` i carri sono morti senza toccare uno scudo: due si scaricano qui, per vedere chi li ricarica
+    local colpiti = nil
     for giro = 1, 18 do
         WaitTicks(51)
         local nemici = table.getn(Vive(carri))
         RigaAttacco(brain, scena, 5 * giro, nemici)
-        if nemici == 0 then break end
+        if brain.Pressione.Attacco and not colpiti then
+            colpiti = giro
+            for i = 1, 2 do
+                local s = Scudo(scena.Scudi[i])
+                if s and carri[1] then
+                    s:ApplyDamage(Vive(carri)[1] or carri[1], math.floor(0.7 * s:GetHealth()), Vector(1, 0, 0), 'Normal', false)
+                end
+            end
+        end
+        if nemici == 0 and (not colpiti or giro - colpiti >= 8) then break end
     end
     Distruggi(carri)
 end
@@ -494,9 +545,10 @@ local function Scena(brain)
     Ricarica(brain, scena)
     Fino(inizio, 65)
     Ripara(brain, scena)
-    Fino(inizio, 110)
+    Recupera(brain, scena)
+    Fino(inizio, 130)
     Fuga(brain)
-    Fino(inizio, 250)
+    Fino(inizio, 270)
     Attacco(brain, scena)
     Dopo(brain)
     KillThread(filo)

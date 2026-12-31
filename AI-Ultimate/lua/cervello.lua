@@ -13,6 +13,7 @@ local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 local Produzione = import('/mods/AI-Ultimate/lua/produzione.lua')
 local Sviluppo = import('/mods/AI-Ultimate/lua/sviluppo.lua')
+local Recupero = import('/mods/AI-Ultimate/lua/recupero.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -47,6 +48,7 @@ AIBrain = Class(StandardBrain) {
         StandardBrain.OnUnitKilled(self, unita, uccisore, tipo, eccesso)
         if self.Pressione then Pressione.Morta(self, unita) end
         if self.Economia then Economia.Morta(self, unita) end
+        if self.Recupero then Recupero.Morta(self, unita) end
         if self.Base then Base.Morta(self, unita) end
     end,
 
