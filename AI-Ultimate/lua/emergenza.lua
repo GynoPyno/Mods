@@ -9,7 +9,8 @@ local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 local FUORI = { Lascia = 45, Torna = 60, Aria = true }
 local IN_BASE = { Lascia = 30, Torna = 40, Aria = false }
 
-local RAGGIO_IGNOTO = 25 -- un puntino sul radar può essere qualunque cosa
+local RAGGIO_IGNOTO = 25 -- un puntino solo sul radar può essere un esploratore: conta da vicino. Due sono un gruppo
+local RICORDO = 300 -- tick: chi è appena uscito di vista è ancora lì
 local RAGGIO_RIFUGIO = 100
 local PASSO_CASA = 30
 local PASSO = 40
@@ -31,10 +32,14 @@ end
 
 function Aggiorna(brain)
     local pericoli = {}
+    local tick = GetGameTick()
     local note = brain.Memoria.Note
     for i = 1, table.getn(note) do
         local nota = note[i]
-        if nota.Attivo and nota.Posizione and not nota.Esploratore and IsEnemy(brain.Army, nota.Armata)
+        -- i carri distruggono la fabbrica e con lei la vista: due secondi dopo il posto sembrava sicuro, e un
+        -- ingegnere ci è tornato (partita del 31/12/2026). Un aereo invece è già altrove.
+        local ricordo = not nota.Attivo and not nota.Vola and tick - nota.Quando <= RICORDO
+        if (nota.Attivo or ricordo) and nota.Posizione and not nota.Esploratore and IsEnemy(brain.Army, nota.Armata)
             and not ArmyIsCivilian(nota.Armata) then
             local classe = nota.Classe
             local ignoto, aria = classe == 'Ignoto', false
@@ -48,27 +53,35 @@ function Aggiorna(brain)
                 aria = true
             end
             if conta then
-                table.insert(pericoli, { X = nota.Posizione[1], Z = nota.Posizione[3], Ignoto = ignoto, Aria = aria })
+                table.insert(pericoli, { X = nota.Posizione[1], Z = nota.Posizione[3], Ignoto = ignoto, Aria = aria,
+                    Ricordo = ricordo })
             end
         end
     end
     brain.Emergenza.Pericoli = pericoli
 end
 
--- La distanza del pericolo più vicino entro `raggio`, o nil
-function Minaccia(brain, posizione, raggio, aria)
+-- La distanza del pericolo più vicino entro `raggio`, o nil. Con `ricordi` anche chi non si vede più da poco.
+function Minaccia(brain, posizione, raggio, aria, ricordi)
     local x, z = posizione[1], posizione[3]
     local pericoli = brain.Emergenza.Pericoli
     local limite = raggio * raggio
-    local ignoto = math.min(limite, RAGGIO_IGNOTO * RAGGIO_IGNOTO)
-    local migliore = nil
+    local migliore, puntini, puntino = nil, 0, nil
     for i = 1, table.getn(pericoli) do
         local p = pericoli[i]
         local dx, dz = p.X - x, p.Z - z
         local d = dx * dx + dz * dz
-        if d <= (p.Ignoto and ignoto or limite) and (aria or not p.Aria) and (not migliore or d < migliore) then
-            migliore = d
+        if d <= limite and (aria or not p.Aria) and (ricordi or not p.Ricordo) then
+            if p.Ignoto then
+                puntini = puntini + 1
+                if not puntino or d < puntino then puntino = d end
+            elseif not migliore or d < migliore then
+                migliore = d
+            end
         end
+    end
+    if puntino and (puntini > 1 or puntino <= RAGGIO_IGNOTO * RAGGIO_IGNOTO) and (not migliore or puntino < migliore) then
+        migliore = puntino
     end
     return migliore and math.sqrt(migliore)
 end
@@ -92,9 +105,8 @@ function Rifugio(brain, posizione)
     local pericoli = brain.Emergenza.Pericoli
     for i = 1, table.getn(pericoli) do
         local p = pericoli[i]
-        local raggio = p.Ignoto and RAGGIO_IGNOTO or RAGGIO_RIFUGIO
         local dx, dz = p.X - x, p.Z - z
-        if dx * dx + dz * dz <= raggio * raggio and not (p.Aria and inBase) then table.insert(vicini, p) end
+        if dx * dx + dz * dz <= RAGGIO_RIFUGIO * RAGGIO_RIFUGIO and not (p.Aria and inBase) then table.insert(vicini, p) end
     end
 
     local casaX, casaZ = brain:GetArmyStartPos()

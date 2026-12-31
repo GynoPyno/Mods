@@ -243,10 +243,9 @@ end
 
 -- niente mani sotto i colpi, se non per difendersi. In base conta solo chi è vicino davvero.
 local function Sicuro(brain, voce, punto)
-    if Pressione.InBase(brain, punto) then
-        return voce == 'Difese' or not Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Torna)
-    end
-    return voce == 'Difese' or not Pressione.SottoAttacco(brain, punto)
+    if voce == 'Difese' then return true end
+    if Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Torna, false, true) then return false end
+    return Pressione.InBase(brain, punto) or not Pressione.SottoAttacco(brain, punto)
 end
 
 local function DoveSta(l) return l.Bersaglio and l.Bersaglio:GetPosition() or l.Punto end
@@ -267,7 +266,7 @@ end
 
 -- sotto attacco le difese della base le distribuisce solo `Difendono`
 local function Gestita(brain, voce, punto)
-    return brain.Pressione.Attacco and voce == 'Difese' and InCasa(brain, punto)
+    return (brain.Pressione.Attacco and voce == 'Difese' and InCasa(brain, punto)) or false
 end
 
 local function Vicino(brain, m, punto)
@@ -1049,20 +1048,20 @@ local function Fughe(brain, g)
         if f then
             local posizione = m.Posizione
             local raggi = Emergenza.Raggi(brain, posizione)
-            if Emergenza.Minaccia(brain, posizione, raggi.Torna, raggi.Aria) then
+            if Emergenza.Minaccia(brain, posizione, raggi.Torna, raggi.Aria, true) then
                 f.Calmo = false
             else
                 f.Calmo = f.Calmo or g.Tick
             end
             local aCasa = f.DaFuori and Pressione.InBase(brain, posizione)
-                and not Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria)
+                and not Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria, true)
             if aCasa or (f.Calmo and g.Tick - f.Calmo >= CALMA) then
                 IssueClearCommands({ m.Unita })
                 m.Fuga, m.Lasciato = nil, g.Tick
                 Diario.Scrivi(brain, 'cantieri', string.format('smette chi=%s secondi=%d', Nome(m),
                     math.floor((g.Tick - f.Dal) / 10)))
             elseif (g.Tick - f.Ordinata >= OGNI_RIFUGIO or m.Unita:IsIdleState())
-                and Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria) then
+                and Emergenza.Minaccia(brain, posizione, raggi.Lascia, raggi.Aria, true) then
                 local dove = Emergenza.Rifugio(brain, posizione)
                 f.Ordinata = g.Tick
                 if Distanza(dove, f.Dove) > ORDINE_NUOVO then
@@ -1104,10 +1103,37 @@ local function Rinunciano(brain, g)
         if l and l.Voce ~= 'Difese' and not Consuma(m, l) then
             local punto = DoveSta(l)
             -- un aereo quando ci si arriva è già altrove
-            if Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Lascia, false) then
+            if Emergenza.Minaccia(brain, punto, Emergenza.Raggi(brain, punto).Lascia, false, true) then
                 Diario.Scrivi(brain, 'cantieri', string.format('lascia chi=%s chiave=%s perche=pericolo', Nome(m), l.Chiave))
                 Lascia(brain, m)
                 m.Lasciato = g.Tick
+            end
+        end
+    end
+end
+
+-- Chi si è liberato arriva molto prima di chi sta ancora camminando: prende il suo posto. Nella partita del 31/12/2026
+-- una torretta è andata a chi era a 102 secondi, e quello accanto si è liberato poco dopo.
+local function Cambi(brain, g, difese)
+    if not g.Libere[1] then return end
+    local lista = {}
+    for i = 1, table.getn(brain.Cantieri.Lavori) do lista[i] = brain.Cantieri.Lavori[i] end
+    for i = 1, table.getn(lista) do
+        local l = lista[i]
+        local m = l.Mani[1]
+        if m and not l.Bersaglio and l.Punto and Gestita(brain, l.Voce, l.Punto) == difese then
+            local manca = Strada(m, Distanza(m.Posizione, l.Punto))
+            if manca > VANTAGGIO_RICHIAMO and Sicuro(brain, l.Voce, l.Punto) then
+                local n, _, tempo = Scegli(brain, g, { l.Punto }, g.Libere, l.Blueprint)
+                if n and tempo <= manca - VANTAGGIO_RICHIAMO then
+                    Diario.Scrivi(brain, 'cantieri', string.format('cambio chi=%s per=%s chiave=%s manca=%d', Nome(m), Nome(n),
+                        l.Chiave, Intero(manca)))
+                    Stacca(l, m)
+                    IssueClearCommands({ m.Unita })
+                    m.Libera, m.Lasciato = true, g.Tick
+                    table.insert(g.Libere, m)
+                    Manda(brain, g, n, l, l.Punto, Consumi(n.Unita, l.Blueprint, l.Voce, l.Lato), 'ordine')
+                end
             end
         end
     end
@@ -1168,6 +1194,7 @@ local function Difendono(brain, g, richieste)
         end
     end
     Rifai(brain, g)
+    Cambi(brain, g, true)
 
     local turno = 0
     while turni[1] do
@@ -1265,6 +1292,7 @@ local function Giro(brain)
     Riprendono(brain, g)
     local urgenti, economia, militare = Code(brain, richieste)
     Urgenti(brain, g, urgenti)
+    Cambi(brain, g, false)
     Normali(brain, g, economia, militare)
     Aiuti(brain, g)
     Promesse(brain)
