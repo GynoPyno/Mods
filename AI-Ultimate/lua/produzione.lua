@@ -15,8 +15,9 @@ local OGNI_RIGA = 300
 local FINESTRA_FERMI = 300
 local FINESTRA_OCCUPATE = 600
 
-local FORZA_PER_MASSA = 1.5 / 0.7 -- un punto di forza spende 0,7 al secondo, e metà in più per il cammino
-local MINIMO = 6
+-- un punto di forza spende 0,7 al secondo, e due terzi del tempo se ne vanno in cammino
+local FORZA_PER_MASSA = 3 / 0.7
+local MINIMO = 10
 local TETTO_T1 = 30
 local QUOTA_TETTO = 0.05
 local FABBRICHE_MASSIME = 6
@@ -35,8 +36,13 @@ local function Viva(u) return not (u:BeenDestroyed() or u.Dead) end
 local function Finita(u) return u:GetFractionComplete() >= 1 end
 local function PerId(a, b) return tonumber(a.EntityId) < tonumber(b.EntityId) end
 
+function Livello(id)
+    local c = __blueprints[id].CategoriesHash
+    return c.TECH3 and 3 or c.TECH2 and 2 or 1
+end
+
 -- anche i cantieri navali e i portali sono FACTORY: qui non hanno una zona
-local function ZonaDi(c)
+function ZonaDi(c)
     if not (c.STRUCTURE and c.FACTORY) or c.NAVAL or c.GATE then return nil end
     if c.AIR then return 'aria' end
     if c.LAND then return 'terra' end
@@ -180,7 +186,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Che cosa c'è
 
-local function Finite(brain)
+function Finite(brain)
     local tutte = brain:GetListOfUnits(FABBRICHE, false)
     local finite, costruite = {}, { terra = 0, aria = 0 }
     local perZona = { terra = {}, aria = {} }
@@ -280,6 +286,11 @@ local function Conta(brain, finite, tick)
     end
     local _, fermi = MediaFermi(P)
     g.Fermi = fermi
+    -- il livello più alto di ingegnere che le nostre fabbriche finite sanno fare
+    for i = 1, table.getn(finite) do
+        local id = Primo(P, finite[i], P.Elenchi.Ingegneri)
+        if id and (not g.Livello or Livello(id) > g.Livello) then g.Livello = Livello(id) end
+    end
     return g
 end
 
@@ -292,11 +303,6 @@ local function Serve(brain, g, livello)
     if g.Fermi then return false, 'fermi' end
     if g.Forza < brain.Produzione.ForzaServe then return true, 'forza' end
     return false, 'forza'
-end
-
-local function Livello(id)
-    local c = __blueprints[id].CategoriesHash
-    return c.TECH3 and 3 or c.TECH2 and 2 or 1
 end
 
 ------------------------------------------------------------------------------------------------
@@ -395,13 +401,22 @@ local function Fabbriche(brain, perZona, costruite)
         local quante = table.getn(finite) + costruite[zona]
         if chiesta and not Nata(brain, chiesta.Chiave) then quante = quante + 1 end
 
+        -- il tetto vale per le T1: le altre sono T1 potenziate
+        local t1, soloSupporto = costruite[zona], finite[1] ~= nil and costruite[zona] == 0
+        for j = 1, table.getn(finite) do
+            local c = finite[j]:GetBlueprint().CategoriesHash
+            if not (c.TECH2 or c.TECH3) then t1 = t1 + 1 end
+            if not c.SUPPORTFACTORY then soloSupporto = false end
+        end
+        if chiesta and not Nata(brain, chiesta.Chiave) then t1 = t1 + 1 end
+
         local massa = nuovo * (100 - brain.Bilancio.Quota) / 100 * parti[zona] / 100
         local id = parti[zona] > 0 and DaFare(brain, zona)
         local spesa = id and Spesa(brain, zona, finite, id)
         local occupate = Occupate(P, zona)
         P.Stato[zona] = {
-            Quante = quante, Regge = spesa and math.min(FABBRICHE_MASSIME, math.floor(massa / spesa)) or 0,
-            Occupate = occupate,
+            Quante = quante, Regge = spesa and math.min(FABBRICHE_MASSIME + quante - t1, math.floor(massa / spesa)) or 0,
+            Occupate = occupate, Massa = massa,
         }
 
         if id and not chiesta then
@@ -409,8 +424,11 @@ local function Fabbriche(brain, perZona, costruite)
             if quante == 0 then
                 -- la prima: di terra sempre, d'aria dopo due di terra o se a piedi non si arriva
                 serve = zona == 'terra' or table.getn(perZona.terra) >= 2 or not brain.Base.Strada
+            elseif soloSupporto then
+                -- una di supporto non diventa principale: senza una T1 nuova non se ne rifà nessuna
+                serve = not brain.Pressione.Attacco
             else
-                serve = not brain.Pressione.Attacco and quante < FABBRICHE_MASSIME and spesa ~= nil
+                serve = not brain.Pressione.Attacco and t1 < FABBRICHE_MASSIME and spesa ~= nil
                     and massa / spesa >= quante + 1 and occupate ~= nil and occupate >= OCCUPATE_BASTANO
             end
             if serve then
@@ -428,15 +446,10 @@ local function Fabbriche(brain, perZona, costruite)
     if cambiate then Elenco(brain) end
 end
 
-local function Valuta(brain, finite, g)
+local function Valuta(brain, g)
     local P = brain.Produzione
-    local livello = nil
-    for i = 1, table.getn(finite) do
-        local id = Primo(P, finite[i], P.Elenchi.Ingegneri)
-        if id and (not livello or Livello(id) > livello) then livello = Livello(id) end
-    end
-    if not livello then return end
-    local serve, perche = Serve(brain, g, livello)
+    if not g.Livello then return end
+    local serve, perche = Serve(brain, g, g.Livello)
     if serve == P.Risposta then return end
     P.Risposta = serve
     if serve then
@@ -471,7 +484,8 @@ end
 local function Lavora(brain, g, f, zona)
     local P = brain.Produzione
     local id = Primo(P, f, P.Elenchi.Ingegneri)
-    if id and Serve(brain, g, Livello(id))
+    -- con una T2 o una T3 gli ingegneri li fanno loro, se no i posti T1 restano pieni e la forza non cresce
+    if id and (Livello(id) > 1 or g.Livello == 1 or g.Quanti < MINIMO) and Serve(brain, g, Livello(id))
         -- metà delle fabbriche, ma sotto il minimo tutte
         and (g.Quanti < MINIMO or g.Facendo < math.ceil(g.Fabbriche / 2)) then
         local sotto = g.Quanti < MINIMO
@@ -493,6 +507,18 @@ local function Lavora(brain, g, f, zona)
     return false
 end
 
+-- Ferma e senza un ordine appena dato
+function Libera(brain, f)
+    local dal = brain.Produzione.Dal[f]
+    return not (dal and GetGameTick() - dal < APPENA_ORDINATO) and f:IsIdleState() and not f:IsUnitState('Upgrading')
+        and not f:IsPaused()
+end
+
+-- Una fabbrica riservata non riceve ordini: un potenziamento ha effetto dopo qualche tick, e intanto risulta ferma
+function Riserva(brain, fabbrica, vero)
+    brain.Produzione.Riservate[fabbrica] = vero or nil
+end
+
 local function Ordini(brain, g, finite)
     local P = brain.Produzione
     local ferme, quante = { terra = 0, aria = 0 }, { terra = 0, aria = 0 }
@@ -500,11 +526,13 @@ local function Ordini(brain, g, finite)
         local f = finite[i]
         local zona = ZonaDi(f:GetBlueprint().CategoriesHash)
         quante[zona] = quante[zona] + 1
-        if f:IsPaused() then
-            ferme[zona] = ferme[zona] + 1
-        elseif not (P.Dal[f] and g.Tick - P.Dal[f] < APPENA_ORDINATO) and f:IsIdleState()
-            and not f:IsUnitState('Upgrading') then
-            if not Lavora(brain, g, f, zona) then ferme[zona] = ferme[zona] + 1 end
+        -- riservata conta come al lavoro
+        if not P.Riservate[f] then
+            if f:IsPaused() then
+                ferme[zona] = ferme[zona] + 1
+            elseif Libera(brain, f) then
+                if not Lavora(brain, g, f, zona) then ferme[zona] = ferme[zona] + 1 end
+            end
         end
     end
     for i = 1, table.getn(ZONE) do
@@ -557,12 +585,14 @@ local function Giro(brain)
     -- prima di decidere: al primo giro le mani ferme devono già contare
     CampionaFermi(brain, tick)
     local finite, perZona, costruite = Finite(brain)
+    -- una fabbrica di supporto sa fare le unità del suo livello solo se c'è la principale: il ricordo non dura
+    if tick >= P.ProssimoConto then P.Primo = {} end
     local g = Conta(brain, finite, tick)
     if tick >= P.ProssimoConto then
         P.ProssimoConto = tick + OGNI_CONTO
         P.ForzaServe = FORZA_PER_MASSA * MassaDelleMani(brain)
         Fabbriche(brain, perZona, costruite)
-        Valuta(brain, finite, g)
+        Valuta(brain, g)
     end
     Ordini(brain, g, finite)
     if tick >= P.ProssimaRiga then
@@ -585,12 +615,13 @@ function Crea(brain)
         Elenchi = Elenchi(brain),
         Primo = {}, -- [elenco][UnitId della fabbrica] = blueprint, o false
         Dal = {}, -- [fabbrica] = tick dell'ultimo ordine
+        Riservate = {}, -- [fabbrica] = true: la prende un potenziamento
         Ordini = {}, -- [fabbrica] = { Tipo, Id, Dal, Nato }
         Chieste = {}, -- [zona] = la richiesta aperta
         Numero = 0,
         Occupate = { terra = {}, aria = {} }, -- { Tick, Ferme, Finite }
         Fermi = {}, -- { Tick, Senza, Tutte }
-        Stato = {}, -- [zona] = { Quante, Regge, Occupate }, dall'ultimo conto
+        Stato = {}, -- [zona] = { Quante, Regge, Occupate, Massa }, dall'ultimo conto
         ForzaServe = 0,
         Risposta = false,
         No = {},

@@ -776,11 +776,8 @@ function Avvia(brain)
 end
 
 -- Scena di prova dell'economia (T06.2c): la stessa partita di economia7, con gli ingegneri comandati da cantieri.lua.
-local INGEGNERI = {
-    { 'uel0105', 'ual0105', 'url0105', 'xsl0105' },
-    { 'uel0208', 'ual0208', 'url0208', 'xsl0208' },
-    { 'uel0309', 'ual0309', 'url0309', 'xsl0309' },
-}
+-- solo i T1: quelli di livello più alto li fa l'IA
+local INGEGNERI = { 'uel0105', 'ual0105', 'url0105', 'xsl0105' }
 local FABBRICHE = { 'ueb0101', 'uab0101', 'urb0101', 'xsb0101' }
 local TORRETTE = { 'ueb2101', 'uab2101', 'urb2101', 'xsb2101' }
 local CONTRAEREE = { 'ueb2104', 'uab2104', 'urb2104', 'xsb2104' }
@@ -789,8 +786,7 @@ local CONTRAEREE = { 'ueb2104', 'uab2104', 'urb2104', 'xsb2104' }
 local PASSO_SCENA = 10
 local ATTESA_POSTO = 300
 local OGNI_CRESCITA = 100
-local SECONDA_ONDATA = 2400
-local TERZA_ONDATA = 4800
+local ORA_MILITARI = 2400
 local FINE_CRESCITA = 9000
 local PRIMA_DI_LASCIARE = 300
 local ATTESA_LASCIATO = 600
@@ -802,12 +798,12 @@ local function Scena(brain)
     return scena
 end
 
-local function Ingegneri(brain, scena, livello, quanti)
+local function Ingegneri(brain, scena, quanti)
     local presi = {}
     for i = 1, table.getn(scena.Presi) do presi[i] = scena.Presi[i] end
     -- la torretta come misura: dove non ci sta un edificio, l'ingegnere nascerebbe dentro quello che c'è
     local posti = Posti(brain, { 12, 16, 20, 24, 28 }, presi, quanti, 4, nil, TORRETTE[brain:GetFactionIndex()])
-    for i = 1, quanti do CreaIn(brain, INGEGNERI[livello][brain:GetFactionIndex()], posti[i]) end
+    for i = 1, quanti do CreaIn(brain, INGEGNERI[brain:GetFactionIndex()], posti[i]) end
 end
 
 -- Il punto di Base, o nil e il motivo se non arriva in tempo
@@ -864,7 +860,7 @@ local function Lasciato(brain)
     local dx, dz = x - punto[1], z - punto[3]
     local lungo = math.max(1, math.sqrt(dx * dx + dz * dz))
     local px, pz = punto[1] + 6 * dx / lungo, punto[3] + 6 * dz / lungo
-    local ingegnere = CreaIn(brain, INGEGNERI[1][fazione], { px, GetSurfaceHeight(px, pz), pz })
+    local ingegnere = CreaIn(brain, INGEGNERI[fazione], { px, GetSurfaceHeight(px, pz), pz })
     Cantieri.Riserva(brain, ingegnere, true)
     IssueBuildMobile({ ingegnere }, punto, id, {})
 
@@ -971,7 +967,7 @@ end
 function Crescita(brain)
     WaitTicks(51)
     local scena = Scena(brain)
-    Ingegneri(brain, scena, 1, 4)
+    Ingegneri(brain, scena, 4)
     brain:ForkThread(Edifici)
 
     local prima = brain.EnergyDepleted
@@ -983,16 +979,12 @@ function Crescita(brain)
         end
     end)
 
-    local riga, ondata = OGNI_CRESCITA, 1
+    local riga, militari = OGNI_CRESCITA, false
     while true do
         local tick = GetGameTick()
-        if ondata == 1 and tick >= SECONDA_ONDATA then
-            ondata = 2
-            Ingegneri(brain, scena, 2, 2)
+        if not militari and tick >= ORA_MILITARI then
+            militari = true
             Militari(brain)
-        elseif ondata == 2 and tick >= TERZA_ONDATA then
-            ondata = 3
-            Ingegneri(brain, scena, 3, 2)
         end
         GuardaMagazzini(brain, scena)
         if tick >= riga then
