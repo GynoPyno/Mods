@@ -127,10 +127,13 @@ local function Magazzino(brain, risorsa)
     return scorta, pieno > 0 and scorta / pieno or 0
 end
 
--- Su cosa si calcolano le frazioni dell'energia: un minuto di consumo, non la capienza, che cresce a ogni magazzino
+-- Su cosa si calcolano le frazioni dell'energia: un minuto di consumo, non la capienza, che cresce a ogni magazzino.
+-- E solo fin dove la scorta è arrivata davvero: un magazzino appena finito è vuoto, e difendere un quarto di quello che
+-- terrà fermava i lavori nuovi finché non si riempiva (partita del 31/12/2026, da 4:40).
 local function Riferimento(brain, capienza)
     local consumo = brain.Bilancio.Consumo or brain:GetEconomyRequested('ENERGY') * 10
-    return math.min(capienza, math.max(SCORTA_COMANDANTE, 60 * consumo))
+    local raggiunta = brain.Bilancio.Raggiunta or brain:GetEconomyStored('ENERGY')
+    return math.min(capienza, math.max(SCORTA_COMANDANTE, math.min(raggiunta, 60 * consumo)))
 end
 
 -- Un estrattore nuovo si ripaga subito, quindi può usare la scorta di energia fino a metà. Sotto cede il passo: nella
@@ -655,6 +658,7 @@ local function Giro(brain)
     local b, p = brain.Bilancio, brain.Pressione
     local richiesta = brain:GetEconomyRequested('ENERGY') * 10
     b.Consumo = b.Consumo and richiesta + (b.Consumo - richiesta) * SFUMATURA_CONSUMO or richiesta
+    b.Raggiunta = math.max(b.Raggiunta or 0, brain:GetEconomyStored('ENERGY'))
     ControllaMassa(brain)
     b.Giri = b.Giri + 1
     Quote(brain)
@@ -812,6 +816,7 @@ function Crea(brain)
         Fisso = nil, -- energia al secondo che resta quando finiscono i lavori: scudi, estrattori accesi, radar
         MancaDifese = 0, -- massa per finire le difese cominciate
         Consumo = nil, -- media sfumata della richiesta di energia, dal primo giro
+        Raggiunta = nil, -- la scorta di energia più alta avuta finora
         Avanza = 'no', -- che cosa avanza: lo leggerà chi decide fabbriche e ingegneri
         MassaDiTroppo = false, -- con la scorta quasi piena gli estrattori si possono spegnere
         Giri = 0,
