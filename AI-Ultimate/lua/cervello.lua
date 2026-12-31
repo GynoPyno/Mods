@@ -11,6 +11,7 @@ local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 local Economia = import('/mods/AI-Ultimate/lua/economia.lua')
 local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
+local Produzione = import('/mods/AI-Ultimate/lua/produzione.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -27,6 +28,7 @@ AIBrain = Class(StandardBrain) {
         Economia.Crea(self)
         Base.Crea(self)
         Cantieri.Crea(self)
+        Produzione.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -95,7 +97,11 @@ AIBrain = Class(StandardBrain) {
         if self.Territorio then Economia.Avvia(self) end
         -- nelle misure e nella scena della base gli ingegneri li comanda la prova
         local sonda = ScenarioInfo.Options.AIUltimateSonda
-        if self.Territorio and sonda ~= 'si' and sonda ~= 'base' then Cantieri.Avvia(self) end
+        if self.Territorio and sonda ~= 'si' and sonda ~= 'base' then
+            Cantieri.Avvia(self)
+            -- dopo: conta sulle mani che cantieri ha già raccolto
+            Produzione.Avvia(self)
+        end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)
         elseif ScenarioInfo.Options.AIUltimateSonda == 'economia' then

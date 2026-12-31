@@ -2,7 +2,6 @@
 -- Parte solo nelle partite di prova. Ogni misura ha il suo thread, così se una muore le altre continuano.
 
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
-local Bilancio = import('/mods/AI-Ultimate/lua/bilancio.lua')
 local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 
@@ -788,7 +787,6 @@ local CONTRAEREE = { 'ueb2104', 'uab2104', 'urb2104', 'xsb2104' }
 
 -- tempi in tick
 local PASSO_SCENA = 10
-local APPENA_ORDINATO = 20 -- l'ordine non ha effetto subito: prima di allora chi lo riceve risulta ancora fermo
 local ATTESA_POSTO = 300
 local OGNI_CRESCITA = 100
 local SECONDA_ONDATA = 2400
@@ -798,7 +796,7 @@ local PRIMA_DI_LASCIARE = 300
 local ATTESA_LASCIATO = 600
 
 local function Scena(brain)
-    local scena = { Presi = {}, Magazzini = {}, Dal = {}, Carri = 0, Permesso = '-', Blackout = 0 }
+    local scena = { Presi = {}, Magazzini = {}, Blackout = 0 }
     local giacimenti = brain.Economia.Posti
     for i = 1, table.getn(giacimenti) do table.insert(scena.Presi, giacimenti[i].Posizione) end
     return scena
@@ -842,9 +840,7 @@ end
 
 local function Militari(brain)
     local fazione = brain:GetFactionIndex()
-    local richieste = {
-        { Chiave = 'scena:fabbrica', Voce = 'Fabbriche', Lato = 'militare', Blueprint = FABBRICHE[fazione] },
-    }
+    local richieste = {}
     for i = 1, 4 do
         table.insert(richieste, {
             Chiave = 'scena:torretta:' .. i, Voce = 'Difese', Lato = 'militare', Blueprint = TORRETTE[fazione],
@@ -900,31 +896,6 @@ local function Lasciato(brain)
     cantiere:Destroy()
 end
 
-local function Produci(brain, scena, tick)
-    local carro = CARRI[brain:GetFactionIndex()]
-    local fabbriche = brain:GetListOfUnits(categories.STRUCTURE * categories.FACTORY * categories.LAND
-        * categories.TECH1, false)
-    table.sort(fabbriche, function(a, b) return tonumber(a.EntityId) < tonumber(b.EntityId) end)
-    for i = 1, table.getn(fabbriche) do
-        local u = fabbriche[i]
-        if not Persa(u) and u:GetFractionComplete() >= 1 then
-            local dal = scena.Dal[u]
-            if (not dal or tick - dal >= APPENA_ORDINATO) and u:IsIdleState() then
-                if dal then
-                    scena.Carri = scena.Carri + 1
-                    scena.Dal[u] = nil
-                end
-                local si, motivo = Bilancio.Permesso(brain, Cantieri.Consumi(u, carro, 'Unita', 'militare'))
-                scena.Permesso = si and 'si' or motivo
-                if si then
-                    IssueBuildFactory({ u }, carro, 1)
-                    scena.Dal[u] = tick
-                end
-            end
-        end
-    end
-end
-
 local function GuardaMagazzini(brain, scena)
     local e = brain.Economia
     for i = 1, table.getn(e.Posti) do
@@ -960,15 +931,41 @@ local function RigaCrescita(brain, scena, tick)
             if mani[i].Lavoro then lavorano = lavorano + 1 end
         end
     end
+    local carri, ingegneri, fabbriche = 0, { 0, 0, 0 }, { terra = 0, aria = 0 }
+    local unita = brain:GetListOfUnits(categories.MOBILE + categories.STRUCTURE * categories.FACTORY, false)
+    for i = 1, table.getn(unita) do
+        local u = unita[i]
+        if not Persa(u) and u:GetFractionComplete() >= 1 then
+            local c = u:GetBlueprint().CategoriesHash
+            if c.STRUCTURE then
+                if not (c.NAVAL or c.GATE) then
+                    if c.AIR then
+                        fabbriche.aria = fabbriche.aria + 1
+                    elseif c.LAND then
+                        fabbriche.terra = fabbriche.terra + 1
+                    end
+                end
+            elseif c.ENGINEER then
+                if not (c.COMMAND or c.SUBCOMMANDER or c.POD) then
+                    local livello = c.TECH3 and 3 or c.TECH2 and 2 or 1
+                    ingegneri[livello] = ingegneri[livello] + 1
+                end
+            elseif not c.COMMAND then
+                carri = carri + 1
+            end
+        end
+    end
     local function AlSecondo(nome)
         return Intero(brain:GetEconomyIncome(nome) * 10), Intero(brain:GetEconomyRequested(nome) * 10)
     end
     local massa, chiestaMassa = AlSecondo('MASS')
     local energia, chiestaEnergia = AlSecondo('ENERGY')
     Scrivi(brain, string.format('crescita t=%d massa=%d/%d scorta=%d energia=%d/%d scorta=%d blackout=%d '
-        .. 'estrattori=%d/%d/%d carri=%d mani=%d/%d permesso_carro=%s', math.floor(tick / 10), massa, chiestaMassa,
+        .. 'estrattori=%d/%d/%d carri=%d mani=%d/%d ingegneri=%d/%d/%d fabbriche=%d+%d', math.floor(tick / 10), massa,
+        chiestaMassa,
         Intero(brain:GetEconomyStored('MASS')), energia, chiestaEnergia, Intero(brain:GetEconomyStored('ENERGY')),
-        scena.Blackout, livelli[1], livelli[2], livelli[3], scena.Carri, lavorano, vive, scena.Permesso))
+        scena.Blackout, livelli[1], livelli[2], livelli[3], carri, lavorano, vive, ingegneri[1], ingegneri[2],
+        ingegneri[3], fabbriche.terra, fabbriche.aria))
 end
 
 function Crescita(brain)
@@ -997,7 +994,6 @@ function Crescita(brain)
             ondata = 3
             Ingegneri(brain, scena, 3, 2)
         end
-        Produci(brain, scena, tick)
         GuardaMagazzini(brain, scena)
         if tick >= riga then
             RigaCrescita(brain, scena, tick)

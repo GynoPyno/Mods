@@ -14,6 +14,7 @@ Canali = {
     economia = true,
     base = true,
     cantieri = true,
+    produzione = true,
 }
 
 function Scrivi(brain, canale, testo)

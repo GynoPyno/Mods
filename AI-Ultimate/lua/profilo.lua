@@ -23,6 +23,8 @@ function Crea(brain, scelta)
         GiacimentiVicini = 0.35, -- fronte (0 casa, 1 nemico) entro cui un giacimento libero ferma i potenziamenti
         AttesaGeneratore = 120, -- secondi entro cui ci si può permettere un generatore o un fabbricatore
         EnergiaPerGeneratore = 0.5, -- quota dell'energia oltre il fisso che può andare a costruire un generatore
+        -- come si divide la quota militare
+        Parti = { terra = 25, aria = 25, mare = 25, difese = 25 },
         -- dal primo che si ferma all'ultimo
         FermaEnergia = { 'Estrazione', 'PotenziaEconomia', 'PotenziaMilitare', 'Crescita', 'Aerei', 'Speciali', 'Fabbriche',
             'Unita', 'Ingegneri', 'Estrattori', 'AereiDifesa', 'Difese', 'Scudi' },
