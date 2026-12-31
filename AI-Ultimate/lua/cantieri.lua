@@ -311,7 +311,7 @@ local function Manda(brain, g, m, l, punto, consumi, verbo)
     for i = table.getn(g.Libere), 1, -1 do
         if g.Libere[i] == m then table.remove(g.Libere, i) end
     end
-    g.Richiamabili, g.Capaci = nil, {}
+    g.Richiamabili, g.Capaci = {}, {}
     table.insert(l.Mani, m)
     m.Lavoro, m.Dal, m.Arrivo, m.Consumi = l, tick, tick + math.floor(strada * 10), consumi
     m.Ripetuto = nil
@@ -694,13 +694,15 @@ local function Libere(brain)
     return lista
 end
 
-local function Richiamabili(brain)
+-- `anche`: pure chi sta ancora andando a un estrattore. Solo per un idrocarburo, che il comandante a livello 1 non sa
+-- fare: senza, nei primi minuti sono tutti in viaggio e nessuno ci va.
+local function Richiamabili(brain, anche)
     local lista = {}
     local mani = brain.Cantieri.Mani
     for i = 1, table.getn(mani) do
         local m = mani[i]
         local l = m.Lavoro
-        if l and l.Voce == 'Crescita' and not m.Sospeso then
+        if l and not m.Sospeso and (l.Voce == 'Crescita' or (anche and l.Voce == 'Estrattori' and not l.Bersaglio)) then
             local resta = Resta(l)
             if not resta or resta > QUASI_FINITO then table.insert(lista, m) end
         end
@@ -708,7 +710,7 @@ local function Richiamabili(brain)
     return lista
 end
 
--- Con `richiama` si guarda anche chi fa crescita: vince solo se arriva molto prima di chi è libero
+-- Con `richiama` ('crescita' o 'idrocarburo') si guarda anche chi lavora già: vince solo se arriva molto prima di chi è libero
 local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
     local sicuri = {}
     for i = 1, table.getn(punti) do
@@ -717,8 +719,8 @@ local function Migliore(brain, g, voce, punti, richiama, id, raggio, spazio)
     if not sicuri[1] then return nil end
     local m, punto, tempo = Scegli(brain, g, sicuri, g.Libere, id, raggio, spazio)
     if richiama then
-        g.Richiamabili = g.Richiamabili or Richiamabili(brain)
-        local r, puntoR, tempoR = Scegli(brain, g, sicuri, g.Richiamabili, id, raggio, spazio)
+        g.Richiamabili[richiama] = g.Richiamabili[richiama] or Richiamabili(brain, richiama == 'idrocarburo')
+        local r, puntoR, tempoR = Scegli(brain, g, sicuri, g.Richiamabili[richiama], id, raggio, spazio)
         if r and (not m or tempoR <= tempo - VANTAGGIO_RICHIAMO) then return r, puntoR end
     end
     return m, punto
@@ -873,10 +875,10 @@ local function Urgenti(brain, g, urgenti)
         -- gli aiuti a un generatore si scelgono qui, richiamabili comprese
         if l and r.Voce == 'Energia' then l.Urgente = g.Tick end
         if not l or (not l.Chiuso and DaServire(l)) then
-            Prova(brain, g, r, true)
+            Prova(brain, g, r, r.Voce == 'Energia' and r.Posizione and 'idrocarburo' or 'crescita')
             if r.Lavoro and r.Voce == 'Energia' then r.Lavoro.Urgente = g.Tick end
         elseif r.Voce == 'Energia' and not l.Chiuso and l.Bersaglio then
-            Aiuta(brain, g, l, true)
+            Aiuta(brain, g, l, 'crescita')
         end
     end
 end
@@ -979,7 +981,7 @@ end
 local function Giro(brain)
     local C = brain.Cantieri
     local inizio = GetSystemTimeSecondsOnlyForProfileUse()
-    local g = { Tick = GetGameTick(), Puo = {}, Capaci = {}, Minimo = {}, No = {} }
+    local g = { Tick = GetGameTick(), Puo = {}, Capaci = {}, Minimo = {}, No = {}, Richiamabili = {} }
     Mani(brain)
     Lavori(brain)
     local richieste = Abbinamento(brain)

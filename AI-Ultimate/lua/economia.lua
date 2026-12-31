@@ -579,6 +579,16 @@ local function InCostruzione(brain, g, unita, categoria, id, escluso)
     return scelto
 end
 
+-- Qualcuno sta già andando a costruirlo: cambiare idea adesso butterebbe via la strada fatta
+local function InCammino(brain, scelta)
+    local lavori = brain.Cantieri.Lavori
+    for i = 1, table.getn(lavori) do
+        local l = lavori[i]
+        if l.Chiave == 'generatore' and l.Blueprint == scelta.Id and l.Mani[1] and not l.Bersaglio then return true end
+    end
+    return false
+end
+
 -- `riservato`: il cantiere che è già della richiesta piccola
 local function Generatore(brain, g, unita, riservato)
     local e = brain.Economia
@@ -593,17 +603,18 @@ local function Generatore(brain, g, unita, riservato)
         }
     end
     -- quando gli ingegneri si liberano nessuno consuma, e la richiesta sparirebbe proprio mentre possono prenderla
-    if g.Tick >= e.ServeFino then
+    local scelta = e.Scelta
+    local inCammino = scelta ~= nil and InCammino(brain, scelta)
+    if g.Tick >= e.ServeFino and not inCammino then
         e.Scelta, e.Annunciata = nil, nil
         return nil
     end
-    local scelta = e.Scelta
-    if scelta and scelta.Posto and g.Tick - scelta.Dal >= NESSUNO_VA then
+    if scelta and scelta.Posto and not inCammino and g.Tick - scelta.Dal >= NESSUNO_VA then
         -- chiesto da tanto e mai cominciato: per qualche motivo lì non si riesce
         Diario.Scrivi(brain, 'economia', 'nessuno costruisce: ' .. scelta.Id)
         scelta.Posto.Riprova = g.Tick + ATTESA_INGEGNERE
     end
-    if not scelta or g.Tick - scelta.Tick >= SCELTA_FERMA
+    if not scelta or (not inCammino and g.Tick - scelta.Tick >= SCELTA_FERMA)
         or (scelta.Posto and not Richiedibile(brain, scelta.Posto, g.Tick)) then
         local migliore, economico = Scegli(brain, g, CandidatiGeneratore(brain, g))
         local nuova = migliore or economico or { Voce = e.Catalogo.Generatori[1] }
@@ -636,9 +647,12 @@ end
 
 -- La richiesta del generatore e quella del piccolo, ognuna con il suo cantiere
 local function Generatori(brain, g, unita)
-    if ServePiccolo(brain, unita) then
-        local id = brain.Economia.Catalogo.Generatori[1].Id
-        local cantiere = InCostruzione(brain, g, unita, 'ENERGYPRODUCTION', id)
+    local id = brain.Economia.Catalogo.Generatori[1].Id
+    local cantiere = InCostruzione(brain, g, unita, 'ENERGYPRODUCTION', id)
+    -- un T1 cominciato non prende il posto di quello scelto: nella partita del 31/12/2026 l'idrocarburo si annullava
+    -- ogni volta che il comandante cominciava un T1, con l'ingegnere già in cammino
+    local scelta = brain.Economia.Scelta
+    if ServePiccolo(brain, unita) or (cantiere and scelta and scelta.Id ~= id) then
         local r = Generatore(brain, g, unita, cantiere)
         if r then
             brain.Economia.CantierePiccolo = cantiere
