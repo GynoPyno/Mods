@@ -18,6 +18,8 @@ local SFUMATURA = math.pow(0.5, GIRI_REALE * DURATA_GIRO / 10 / 60)
 local DIFESA_QUASI_FINITA = 10 -- secondi che le mancano
 local RISERVA_DIFESE = 5000 -- di massa, una decina di torrette T2
 local SCORTA_COMANDANTE = 4000 -- di energia: finché non ci sono magazzini il riferimento non cambia
+local RISERVA_SENZA_SCUDI = 1000 -- di energia, al minimo
+local QUOTA_SENZA_SCUDI = 0.05 -- del magazzino
 local SFUMATURA_CONSUMO = math.pow(0.5, DURATA_GIRO / 10 / 20)
 
 local TASTO = 'RULEUTC_ShieldToggle'
@@ -43,6 +45,15 @@ local function Scudo(u)
     local c = u:GetBlueprint().CategoriesHash
     return c.STRUCTURE and c.SHIELD and not (c.FACTORY or c.ENERGYPRODUCTION or c.EXPERIMENTAL)
         and u:GetFractionComplete() >= 1 and u:TestToggleCaps(TASTO)
+end
+
+-- anche spento: se l'abbiamo spento noi va riacceso, e la sua riserva serve
+local function HaScudo(brain)
+    local scudi = brain:GetListOfUnits(categories.STRUCTURE * categories.SHIELD, false)
+    for i = 1, table.getn(scudi) do
+        if not Morta(scudi[i]) and Scudo(scudi[i]) then return true end
+    end
+    return false
 end
 
 local function Estrattore(u)
@@ -129,7 +140,7 @@ end
 
 -- Su cosa si calcolano le frazioni dell'energia: un minuto di consumo, non la capienza, che cresce a ogni magazzino.
 -- E solo fin dove la scorta è arrivata davvero: un magazzino appena finito è vuoto, e difendere un quarto di quello che
--- terrà fermava i lavori nuovi finché non si riempiva (partita del 31/12/2026, da 4:40).
+-- terrà fermerebbe i lavori nuovi finché non si riempie.
 local function Riferimento(brain, capienza)
     local consumo = brain.Bilancio.Consumo or brain:GetEconomyRequested('ENERGY') * 10
     local raggiunta = brain.Bilancio.Raggiunta or brain:GetEconomyStored('ENERGY')
@@ -196,6 +207,10 @@ function Conto(brain, risorsa)
 
     t.Riferimento = Riferimento(brain, capienza)
     t.Pavimento = t.Riferimento / (brain.Pressione.Attacco and 2 or 4)
+    -- la riserva serve agli scudi: senza, ne basta una piccola, e mai più grande di quella con gli scudi
+    if not brain.Bilancio.Scudi then
+        t.Pavimento = math.min(t.Pavimento, math.max(RISERVA_SENZA_SCUDI, QUOTA_SENZA_SCUDI * capienza))
+    end
     -- se scudi e altri consumi che restano superano già l'entrata, la scorta è tutta per loro
     local sopra = (brain.Bilancio.Fisso or 0) > entrata and 0 or math.max(0, scorta - t.Pavimento)
     -- a magazzino pieno l'energia si butta: senza questo un lavoro grosso, fermato una volta, non ripartirebbe più
@@ -659,6 +674,12 @@ local function Giro(brain)
     local richiesta = brain:GetEconomyRequested('ENERGY') * 10
     b.Consumo = b.Consumo and richiesta + (b.Consumo - richiesta) * SFUMATURA_CONSUMO or richiesta
     b.Raggiunta = math.max(b.Raggiunta or 0, brain:GetEconomyStored('ENERGY'))
+    local scudi = HaScudo(brain)
+    -- al primo giro niente riga: a inizio partita scudi non ce ne sono
+    if scudi ~= b.Scudi and b.Giri > 0 then
+        Diario.Scrivi(brain, 'bilancio', scudi and 'riserva: con scudi' or 'riserva: senza scudi')
+    end
+    b.Scudi = scudi
     ControllaMassa(brain)
     b.Giri = b.Giri + 1
     Quote(brain)
@@ -833,6 +854,7 @@ function Crea(brain)
         MancaDifese = 0, -- massa per finire le difese cominciate
         Consumo = nil, -- media sfumata della richiesta di energia, dal primo giro
         Raggiunta = nil, -- la scorta di energia più alta avuta finora
+        Scudi = true, -- almeno uno scudo finito; prima del primo giro si suppone di sì
         Avanza = 'no', -- che cosa avanza: lo leggerà chi decide fabbriche e ingegneri
         MassaDiTroppo = false, -- con la scorta quasi piena gli estrattori si possono spegnere
         Giri = 0,
