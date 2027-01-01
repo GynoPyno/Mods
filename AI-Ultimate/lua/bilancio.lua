@@ -86,7 +86,12 @@ function Voce(brain, unita)
     if not stato then return nil end
     if stato == 'Scudo' then return 'Scudi', 'militare' end
     if stato == 'Estrattore' then return 'Estrazione', 'economia' end
-    if stato == 'Enhancing' then return 'Speciali', 'militare' end
+    if stato == 'Enhancing' then
+        local C = brain.Comandante
+        -- il potenziamento di ingegneria lo paga l'economia: lo dice comandante.lua
+        if C and C.Unita == unita and C.Voce then return C.Voce, C.Lato end
+        return 'Speciali', 'militare'
+    end
     local bersaglio = unita:GetFocusUnit()
     if not bersaglio or Morta(bersaglio) then return nil end
 
@@ -108,6 +113,8 @@ function Voce(brain, unita)
     -- solo i generatori: ha ENERGYPRODUCTION anche il subcomandante
     if c.STRUCTURE and c.ENERGYPRODUCTION then return 'Energia', lato end
     local origine = bersaglio.originalBuilder
+    -- chi si potenzia risulta anche 'Upgrading': un suo cantiere finito da altri non diventa un potenziamento
+    if origine and not Morta(origine) and origine:IsUnitState('Enhancing') then origine = nil end
     if stato == 'Upgrading' or (origine and not Morta(origine) and origine:IsUnitState('Upgrading')) then
         return lato == 'economia' and 'PotenziaEconomia' or 'PotenziaMilitare', lato
     end
@@ -167,6 +174,9 @@ end
 function Fermabile(brain, lavoro, risorsa)
     local voce = lavoro.Voce
     if voce == 'Energia' then return false end
+    -- il potenziamento del comandante in pausa non avanza, e non è misurato se il consumo resta
+    local C = brain.Comandante
+    if C and not lavoro.Bersaglio and lavoro.Unita[1] == C.Unita then return false end
     if voce == 'Estrazione' then return risorsa == 'ENERGY' and brain.Bilancio.MassaDiTroppo end
     if voce == 'Estrattori' then return risorsa == 'ENERGY' and EnergiaBassa(brain) end
     local p = brain.Pressione
@@ -736,6 +746,8 @@ end
 
 -- Negate è in ordine di tempo e di grandezza decrescente: chi è più piccolo di uno più nuovo non servirà mai
 local function Nega(brain, lavoro)
+    -- per un lavoro di cui si può fare a meno non si costruiscono generatori apposta
+    if lavoro.SenzaTraccia then return false, 'energia' end
     local b, tick = brain.Bilancio, GetGameTick()
     local quanto = lavoro.Energia + lavoro.Mantenimento
     local restano = {}
