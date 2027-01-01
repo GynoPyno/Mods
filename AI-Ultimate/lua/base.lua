@@ -739,7 +739,7 @@ local function Scegli(brain, S, r, n)
         local i = fascia[quale]
         fascia[quale] = fascia[inFascia]
         inFascia = inFascia - 1
-        local fatto, consumato = Prova(brain, S, r, i)
+        local fatto, consumato = (S.Prova or Prova)(brain, S, r, i)
         if fatto then return i end
         tentativi = tentativi + consumato
     end
@@ -827,6 +827,205 @@ local function Servi(brain, r)
     Diario.Scrivi(brain, 'base', string.format('senza posto %s raggio=%.0f', r.Id, B.Raggio))
 end
 
+------------------------------------------------------------------------------------------------
+-- Un gruppo di edifici già disegnato (le cittadelle): stesso posto per tutti, girato verso il nemico.
+-- Non allarga mai la base.
+
+local function Ruota(x, z, giro)
+    for i = 1, giro do x, z = -z, x end
+    return x, z
+end
+
+-- Il rettangolo del pezzo con il blocco in (cx, cz) girato di `giro` quarti. La griglia di ogni edificio è la sua
+local function Posato(pezzo, cx, cz, giro)
+    local f = Pianta.Forma(pezzo.Id)
+    local x, z = Ruota(pezzo.X + f.LatoX / 2, pezzo.Z + f.LatoZ / 2, giro)
+    local x0 = math.ceil(cx + x - f.LatoX / 2 - f.InizioX - 0.5) + f.InizioX
+    local z0 = math.ceil(cz + z - f.LatoZ / 2 - f.InizioZ - 0.5) + f.InizioZ
+    return x0, z0, x0 + f.LatoX, z0 + f.LatoZ
+end
+
+local function PezzoLibero(brain, pezzo, x0, z0, x1, z1)
+    local P = brain.Base.Pianta
+    Spendi(brain, 0.5 + (x1 - x0) * (z1 - z0) / 20)
+    return Pianta.Libero(P, x0, z0, x1, z1)
+        and Pianta.Dislivello(P, x0, z0, x1, z1) <= (__blueprints[pezzo.Id].Physics.MaxGroundVariation or 1)
+end
+
+local function Costruibile(brain, pezzo, x0, z0)
+    local punto = brain.Base.Punto
+    punto[1], punto[3] = Pianta.Centro(pezzo.Id, x0, z0)
+    punto[2] = GetSurfaceHeight(punto[1], punto[3])
+    Spendi(brain, 1)
+    return brain:CanBuildStructureAt(pezzo.Id, punto)
+end
+
+local function PreparaBlocco(brain, r)
+    local duri, muri = {}, {}
+    for i = 1, table.getn(r.Pezzi) do
+        local p = r.Pezzi[i]
+        if p.Muro then
+            table.insert(muri, i)
+        else
+            local f = Pianta.Forma(p.Id)
+            table.insert(duri, { I = i, Lato = f.LatoX * f.LatoZ })
+        end
+    end
+    -- i più larghi per primi: un posto sbagliato si scarta subito
+    table.sort(duri, function(a, b)
+        if a.Lato ~= b.Lato then return a.Lato > b.Lato end
+        return a.I < b.I
+    end)
+    for i = 1, table.getn(duri) do duri[i] = duri[i].I end
+    return { Duri = duri, Muri = muri }
+end
+
+local function VotoBlocco(brain, r, S, x, z, giro)
+    local B = brain.Base
+    local centro = B.Pianta.Centro
+    local angolo = math.atan2(z - centro[2], x - centro[1])
+    local verso = nil
+    for i = 1, table.getn(B.Terra) do
+        local t = B.Terra[i]
+        local v = t.Peso * math.cos(angolo - t.Angolo)
+        if not verso or v > verso then verso = v end
+    end
+    local voto = 3 * (verso or 0)
+    local fatte = r.O.Fatte or {}
+    for i = 1, table.getn(fatte) do
+        if VDist2(x, z, fatte[i][1], fatte[i][2]) <= 30 then voto = voto - 3 end
+    end
+    local bassa, alta = nil, nil
+    for i = 1, table.getn(S.Duri) do
+        local x0, z0, x1, z1 = Posato(r.Pezzi[S.Duri[i]], x, z, giro)
+        local h = GetSurfaceHeight((x0 + x1) / 2, (z0 + z1) / 2)
+        if not bassa or h < bassa then bassa = h end
+        if not alta or h > alta then alta = h end
+    end
+    if bassa then voto = voto - (alta - bassa) end
+    return math.floor(voto * 1000 + 0.5) / 1000
+end
+
+-- Centri ogni 4: sul bordo della base, o attorno al punto a cui stare vicino. Restano quelli dove ci sta tutto
+local function CandidatiBlocco(brain, r, S)
+    local B = brain.Base
+    local base = B.Pianta.Centro
+    local ox, oz = math.floor(base[1]), math.floor(base[2])
+    local vicino = r.O.Vicino
+    local mx, mz = base[1], base[2]
+    local minimo, massimo = B.Raggio - 6, B.Raggio + 20
+    if vicino then mx, mz, minimo, massimo = vicino[1], vicino[3], 0, 25 end
+    local n = 0
+    for j = math.ceil((mz - massimo - oz) / 4), math.floor((mz + massimo - oz) / 4) do
+        local z = oz + 4 * j
+        for i = math.ceil((mx - massimo - ox) / 4), math.floor((mx + massimo - ox) / 4) do
+            local x = ox + 4 * i
+            local d = VDist2(x, z, mx, mz)
+            if d >= minimo and d <= massimo then
+                -- il fronte dello schema (-z) guarda dalla parte del posto; con un punto vicino, dalla parte del nemico
+                local verso = vicino and B.Fronte or math.atan2(z - base[2], x - base[1])
+                local giro = math.mod(math.floor((verso + math.pi / 2) / (math.pi / 2) + 0.5) + 4, 4)
+                local buono = true
+                for k = 1, table.getn(S.Duri) do
+                    local pezzo = r.Pezzi[S.Duri[k]]
+                    if not PezzoLibero(brain, pezzo, Posato(pezzo, x, z, giro)) then
+                        buono = false
+                        break
+                    end
+                end
+                if buono and not r.Tolta then
+                    n = n + 1
+                    B.X0[n], B.Z0[n], B.Quarti[n] = x, z, giro
+                    B.Voti[n] = VotoBlocco(brain, r, S, x, z, giro)
+                    Spendi(brain, 1)
+                end
+                if r.Tolta then return n end
+            end
+        end
+    end
+    return n
+end
+
+-- Come Prova, per tutto il blocco: dal meno caro al più caro, e solo l'uscita consuma un tentativo
+local function ProvaBlocco(brain, S, r, i)
+    local B = brain.Base
+    local P = B.Pianta
+    local x, z, giro = B.X0[i], B.Z0[i], B.Quarti[i]
+    for k = 1, table.getn(S.Duri) do
+        local pezzo = r.Pezzi[S.Duri[k]]
+        if not Costruibile(brain, pezzo, Posato(pezzo, x, z, giro)) then return false, 0 end
+    end
+    local muri = {}
+    for k = 1, table.getn(S.Muri) do
+        local pezzo = r.Pezzi[S.Muri[k]]
+        local x0, z0, x1, z1 = Posato(pezzo, x, z, giro)
+        if PezzoLibero(brain, pezzo, x0, z0, x1, z1) and Costruibile(brain, pezzo, x0, z0) then
+            table.insert(muri, S.Muri[k])
+        end
+    end
+
+    local tentativo = 0
+    if B.Uscite then
+        -- le strade restano aperte anche ai nostri carri: conta il rettangolo di tutto, muretti compresi
+        local ax0, az0, ax1, az1 = nil, nil, nil, nil
+        local function Allunga(k)
+            local x0, z0, x1, z1 = Posato(r.Pezzi[k], x, z, giro)
+            if not ax0 then ax0, az0, ax1, az1 = x0, z0, x1, z1 end
+            ax0, az0 = math.min(ax0, x0), math.min(az0, z0)
+            ax1, az1 = math.max(ax1, x1), math.max(az1, z1)
+        end
+        for k = 1, table.getn(S.Duri) do Allunga(S.Duri[k]) end
+        for k = 1, table.getn(muri) do Allunga(muri[k]) end
+        local esce = Pianta.Esce(P, B.Uscita, B.Raggio, ax0, az0, ax1, az1)
+        Spendi(brain, 1000)
+        tentativo = 1
+        if not esce then return false, tentativo end
+    end
+    if r.Tolta then return false, tentativo end
+
+    -- da qui nessuna attesa: il mondo è quello che si sta guardando
+    Pianta.Aggiorna(P)
+    local presi, punti = {}, { Centro = { x, z }, Giro = giro }
+    for k = 1, table.getn(r.Pezzi) do punti[k] = false end
+    local function Libero(k)
+        local x0, z0, x1, z1 = Posato(r.Pezzi[k], x, z, giro)
+        return Pianta.Libero(P, x0, z0, x1, z1)
+    end
+    for k = 1, table.getn(S.Duri) do
+        if not Libero(S.Duri[k]) then return false, tentativo end
+        table.insert(presi, S.Duri[k])
+    end
+    for k = 1, table.getn(muri) do
+        if Libero(muri[k]) then table.insert(presi, muri[k]) end
+    end
+    -- prima tutti i controlli e poi le prenotazioni: nella pianta due pezzi accanto si toccano
+    for k = 1, table.getn(presi) do
+        local n = presi[k]
+        local pezzo = r.Pezzi[n]
+        local px, pz = Pianta.Centro(pezzo.Id, Posato(pezzo, x, z, giro))
+        Pianta.Prenota(P, r.Chiave .. ':' .. n, pezzo.Id, px, pz)
+        punti[n] = { px, GetSurfaceHeight(px, pz), pz }
+    end
+    B.Blocchi[r.Chiave] = { Punti = punti, Quanti = table.getn(r.Pezzi) }
+    r.Stato = 'posto'
+    return true, tentativo
+end
+
+local function ServiBlocco(brain, r)
+    local P = brain.Base.Pianta
+    Pianta.Aggiorna(P)
+    Spendi(brain, table.getn(P.Cose))
+    if r.Tolta then return end
+    local S = PreparaBlocco(brain, r)
+    S.Prova = ProvaBlocco
+    local n = CandidatiBlocco(brain, r, S)
+    if r.Tolta then return end
+    local scelto = Scegli(brain, S, r, n)
+    if r.Tolta or scelto then return end
+    r.Stato = 'senza'
+    r.Riprova = GetGameTick() + RIPROVA
+end
+
 local function Lavoro(brain)
     local B = brain.Base
     while true do
@@ -835,7 +1034,8 @@ local function Lavoro(brain)
         B.Lavoro = 0
         Scadute(brain)
         while B.Coda[1] do
-            Servi(brain, table.remove(B.Coda, 1))
+            local r = table.remove(B.Coda, 1)
+            if r.Pezzi then ServiBlocco(brain, r) else Servi(brain, r) end
         end
         Misura(B)
     end
@@ -963,6 +1163,7 @@ end
 function Crea(brain)
     brain.Base = {
         Pianta = false, Richieste = {}, Lista = {}, Coda = {}, Generici = {},
+        Blocchi = {}, -- [chiave] = i posti trovati: restano finché non si chiama LiberaBlocco
         Lavoro = 0, Inizio = 0, Lento = 0,
         Rifiuti = 0, Rifiutati = {}, -- i no di CanBuildStructureAt, e gli id per cui il primo è già nel diario
         -- quello che una ricerca riempie si riusa: ripulire la memoria ferma il gioco
@@ -1035,6 +1236,58 @@ function Posto(brain, chiave, id)
         table.insert(B.Coda, r)
     end
     return nil, 'in calcolo'
+end
+
+local function Copia(punti)
+    local copia = { Centro = punti.Centro, Giro = punti.Giro }
+    for i = 1, table.getn(punti) do
+        local p = punti[i]
+        copia[i] = p and { p[1], p[2], p[3] }
+    end
+    return copia
+end
+
+-- pezzi = { { Id, X, Z, Muro } }, X e Z l'angolo della gonna rispetto al centro, con il nemico verso -z.
+-- o: Vicino = punto a cui stare, Fatte = centri { x, z } dei blocchi da cui tenersi lontani.
+-- Come Posto; i punti sono nell'ordine dei pezzi (false il muretto che non ci sta), con anche Centro e Giro.
+function Blocco(brain, chiave, pezzi, o)
+    local B = brain.Base
+    if not (B and B.Pianta) then return nil, 'spenta' end
+    if B.Blocchi[chiave] then return Copia(B.Blocchi[chiave].Punti) end
+    local tick = GetGameTick()
+    local r = B.Richieste[chiave]
+    if r and Scaduta(r, tick) then
+        Togli(brain, r)
+        r = nil
+    end
+    if not r then
+        r = { Chiave = chiave, Pezzi = pezzi, O = o or {}, Stato = 'coda', Chiesta = tick }
+        B.Richieste[chiave] = r
+        table.insert(B.Lista, r)
+        table.insert(B.Coda, r)
+    end
+    r.Chiesta = tick
+    if r.Stato == 'senza' then
+        if tick < r.Riprova then return nil, 'senza posto' end
+        r.Stato = 'coda'
+        table.insert(B.Coda, r)
+    end
+    return nil, 'in calcolo'
+end
+
+-- Da chiamare quando si rinuncia o si è finito: ferma la ricerca e toglie le prenotazioni rimaste
+function LiberaBlocco(brain, chiave)
+    local B = brain.Base
+    if not (B and B.Pianta) then return end
+    local r = B.Richieste[chiave]
+    if r then Togli(brain, r) end
+    local b = B.Blocchi[chiave]
+    if b then
+        -- un edificio appena nato consuma la sua prenotazione: prima lo si legge
+        Pianta.Aggiorna(B.Pianta)
+        for i = 1, b.Quanti do Pianta.Disdici(B.Pianta, chiave .. ':' .. i) end
+        B.Blocchi[chiave] = nil
+    end
 end
 
 function Morta(brain, unita)

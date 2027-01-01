@@ -5,6 +5,7 @@ local Memoria = import('/mods/AI-Ultimate/lua/memoria.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 
 RAGGIO_BASE = 100
+local OLTRE_BASE = 36 -- oltre il raggio di base.lua stanno le cittadelle
 local MARGINE_ATTACCO = 30
 local RAGGIO_VICINO = 60
 local MEDIA_IGNOTA = 50
@@ -27,9 +28,15 @@ local function Limita(x) return math.max(0, math.min(1, x)) end
 
 local function Costo(bp) return bp.Economy and bp.Economy.BuildCostMass or 0 end
 
+-- La base che si allarga porta con sé il raggio: oltre nessuno la riparerebbe né la rifarebbe
+function Raggio(brain)
+    local B = brain.Base
+    return math.max(RAGGIO_BASE, B and B.Raggio and B.Raggio + OLTRE_BASE or 0)
+end
+
 function InBase(brain, posizione)
     local x, z = brain:GetArmyStartPos()
-    return VDist2(posizione[1], posizione[3], x, z) <= RAGGIO_BASE
+    return VDist2(posizione[1], posizione[3], x, z) <= Raggio(brain)
 end
 
 function Crea(brain)
@@ -165,6 +172,7 @@ local function Vicini(brain, medie)
     -- senza l'analisi della mappa la memoria non gira, e i suoi appunti resterebbero attivi per sempre
     if not brain.Vista then return 0 end
     local x, z = brain:GetArmyStartPos()
+    local raggio = Raggio(brain)
     local attivi, massa = {}, 0
     local ignoti, massaIgnoti = 0, 0
     local note = brain.Memoria.Note
@@ -175,7 +183,7 @@ local function Vicini(brain, medie)
         if media and nota.Attivo and nota.Posizione and ATTACCANTI[nota.Classe]
             and not nota.Esploratore then
             table.insert(attivi, nota.Posizione)
-            if VDist2(nota.Posizione[1], nota.Posizione[3], x, z) <= RAGGIO_BASE + MARGINE_ATTACCO then
+            if VDist2(nota.Posizione[1], nota.Posizione[3], x, z) <= raggio + MARGINE_ATTACCO then
                 if nota.Classe == 'Ignoto' then
                     ignoti = ignoti + 1
                     massaIgnoti = massaIgnoti + media

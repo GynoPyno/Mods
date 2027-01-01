@@ -1,4 +1,5 @@
--- Quante difese servono, di che tipo, e le richieste a cantieri.lua: torrette, contraeree, scudi e il primo radar.
+-- Quante difese servono, di che tipo, e le richieste a cantieri.lua: torrette, contraeree, scudi, il primo radar, le
+-- mini cittadelle (schemi in cittadelle.lua, posto da base.lua) e le difese grosse.
 -- Qui non si danno ordini. Lo stato sta in `brain.Difese`.
 -- Si scorrono solo liste: le tabelle con le unità come chiavi servono solo a cercare.
 
@@ -8,6 +9,9 @@ local Produzione = import('/mods/AI-Ultimate/lua/produzione.lua')
 local Recupero = import('/mods/AI-Ultimate/lua/recupero.lua')
 local Pressione = import('/mods/AI-Ultimate/lua/pressione.lua')
 local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
+local Base = import('/mods/AI-Ultimate/lua/base.lua')
+local Pianta = import('/mods/AI-Ultimate/lua/pianta.lua')
+local Cittadelle = import('/mods/AI-Ultimate/lua/cittadelle.lua')
 
 -- tempi in tick
 local DURATA_GIRO = 20
@@ -23,7 +27,12 @@ local TETTO = { terra = 12, aria = 10 }
 local INSIEME, INSIEME_MOLTE = 2, 4
 local MOLTE = 4 -- se ne mancano tante, due alla volta restano sempre indietro
 local SCUDO_OGNI = 5000 -- di massa di difese
-local OLTRE_BASE = 16 -- base.lua mette torrette e contraeree fin qui oltre il suo raggio
+local GROSSA = 2500 -- di massa, da qui in su una difesa è "grossa"
+local INSIEME_CITTADELLA = 4
+local SENZA_POSTO = 1200 -- prima di riprovare lo stesso schema
+local PEZZO_PERSO, MURI_PERSI = 1200, 600
+-- Lo scudo davanti, poi dal centro verso fuori torrette e contraeree; i muretti per ultimi
+local ORDINE_PEZZI = { scudo = 1, torretta = 2, contraerea = 3, muro = 5 }
 
 local LATI = { 'terra', 'aria' }
 local ELENCHI = { 'terra', 'aria', 'scudo', 'radar' }
@@ -57,15 +66,42 @@ end
 ------------------------------------------------------------------------------------------------
 -- Che cosa sappiamo costruire
 
+-- In quale elenco sta un edificio che sappiamo fare, o niente
+local function Sistema(brain, id)
+    local E = brain.Difese.Elenchi
+    local bp = __blueprints[id]
+    local c = bp.CategoriesHash
+    if c.WALL then
+        table.insert(E.muro, id)
+        return
+    end
+    local info = Info(brain, id)
+    if DIFESA[info.Ruolo] then
+        -- grosse solo torrette e contraeree: le altre Guarda non le conta, e si chiederebbero all'infinito.
+        -- Le categorie non dicono quali sono: alcune delle mod sono TECH2, altre EXPERIMENTAL
+        if info.Massa >= GROSSA then
+            if info.Terra then table.insert(E.grosse.terra, id) end
+            if info.Aria then table.insert(E.grosse.aria, id) end
+        end
+        if not c.EXPERIMENTAL then
+            if info.Terra then table.insert(E.terra, id) end
+            if info.Aria then table.insert(E.aria, id) end
+        end
+    -- l'artiglieria di ruolo comprende i lanciamissili tattici: qui serve il cannone
+    elseif not c.EXPERIMENTAL and (info.Ruolo ~= 'artiglieria' or c.ARTILLERY) then
+        table.insert(E[info.Ruolo], id)
+    end
+end
+
 -- Dai blueprint, una volta: con le mod sono migliaia
 local function Candidati()
     local lista = {}
     for id, bp in __blueprints do
         local c = type(id) == 'string' and bp.CategoriesHash
-        if c and c.STRUCTURE and not (c.EXPERIMENTAL or c.WALL) and bp.Physics and bp.Economy
-            and bp.Economy.BuildCostMass and bp.Economy.BuildTime then
+        if c and c.STRUCTURE and bp.Physics and bp.Economy and bp.Economy.BuildCostMass and bp.Economy.BuildTime then
             local ruolo = Catalogo.Ruolo(bp)
-            if (DIFESA[ruolo] or ruolo == 'scudo' or ruolo == 'radar') and Catalogo.SuTerra(Catalogo.Strati(bp)) then
+            if (c.WALL or DIFESA[ruolo] or ruolo == 'scudo' or ruolo == 'radar' or ruolo == 'antimissile'
+                or ruolo == 'artiglieria') and Catalogo.SuTerra(Catalogo.Strati(bp)) then
                 table.insert(lista, id)
             end
         end
@@ -95,18 +131,15 @@ local function Aggiorna(brain)
     if firma == D.Firma then return end
     D.Firma, D.Prossimo = firma, {}
     D.Candidati = D.Candidati or Candidati()
-    D.Elenchi = { terra = {}, aria = {}, scudo = {}, radar = {} }
+    D.Elenchi = {
+        terra = {}, aria = {}, scudo = {}, radar = {},
+        antimissile = {}, artiglieria = {}, muro = {}, grosse = { terra = {}, aria = {} },
+    }
     for i = 1, table.getn(D.Candidati) do
         local id = D.Candidati[i]
         for j = 1, table.getn(uno) do
             if uno[j]:CanBuild(id) then
-                local info = Info(brain, id)
-                if DIFESA[info.Ruolo] then
-                    if info.Terra then table.insert(D.Elenchi.terra, id) end
-                    if info.Aria then table.insert(D.Elenchi.aria, id) end
-                else
-                    table.insert(D.Elenchi[info.Ruolo], id)
-                end
+                Sistema(brain, id)
                 break
             end
         end
@@ -136,6 +169,17 @@ local function Alto(brain, lista)
     return alto
 end
 
+-- A sorte fra quelli che costano al massimo il doppio del meno caro
+local function FraSimili(brain, lista)
+    if not lista[1] then return nil end
+    local minimo = Info(brain, MenoCaro(brain, lista)).Massa
+    local scelti = {}
+    for i = 1, table.getn(lista) do
+        if Info(brain, lista[i]).Massa <= 2 * minimo then table.insert(scelti, lista[i]) end
+    end
+    return scelti[Random(1, table.getn(scelti))]
+end
+
 -- La torretta o la contraerea da costruire per quel lato, o nil. `soloAlto`: di quelle del livello sotto ce n'è abbastanza
 function Scegli(brain, lato, soloAlto)
     Aggiorna(brain)
@@ -147,12 +191,44 @@ function Scegli(brain, lato, soloAlto)
         local sotto = DiLivello(brain, tutte, 2)
         if sotto[1] and Random(1, 2) == 1 then lista = sotto end
     end
-    local minimo = Info(brain, MenoCaro(brain, lista)).Massa
-    local scelti = {}
-    for i = 1, table.getn(lista) do
-        if Info(brain, lista[i]).Massa <= 2 * minimo then table.insert(scelti, lista[i]) end
+    return FraSimili(brain, lista)
+end
+
+-- Le grosse di quel lato: almeno il doppio abbondante della meno cara del livello più alto che sappiamo fare
+local function Grosse(brain, lato)
+    local E = brain.Difese.Elenchi
+    local piccola = MenoCaro(brain, DiLivello(brain, E[lato], Alto(brain, E[lato])))
+    local lista = {}
+    if not piccola then return lista end
+    for i = 1, table.getn(E.grosse[lato]) do
+        local id = E.grosse[lato][i]
+        if Info(brain, id).Massa > 2 * Info(brain, piccola).Massa then table.insert(lista, id) end
     end
-    return scelti[Random(1, table.getn(scelti))]
+    return lista
+end
+
+-- L'ID per un pezzo di cittadella, o nil: la gonna non supera quella disegnata
+function PerCittadella(brain, ruolo, livello, gonna, grossaInCorso)
+    local E = brain.Difese.Elenchi
+    local tutti = E[ruolo]
+    if ruolo == 'torretta' then
+        tutti = E.terra
+    elseif ruolo == 'contraerea' then
+        tutti = E.aria
+    elseif ruolo == 'grossa' then
+        tutti = not grossaInCorso and Grosse(brain, 'terra') or {}
+    end
+    local lista = {}
+    for i = 1, table.getn(tutti) do
+        local id = tutti[i]
+        local info, f = Info(brain, id), Pianta.Forma(id)
+        if f.LatoX <= gonna and f.LatoZ <= gonna and (ruolo == 'muro' or ruolo == 'grossa'
+            or (info.Livello == livello and info.Ruolo == ruolo)) then
+            table.insert(lista, id)
+        end
+    end
+    if ruolo == 'torretta' or ruolo == 'contraerea' then return FraSimili(brain, lista) end
+    return MenoCaro(brain, lista)
 end
 
 local function Scudo(brain)
@@ -186,18 +262,42 @@ local function Conta(g, info, segno)
     end
 end
 
+-- Il pezzo scudo di una cittadella che sta in quel punto, o nil
+local function ScudoDiCittadella(D, p)
+    for i = 1, table.getn(D.Cittadelle) do
+        local pezzi = D.Cittadelle[i].Pezzi
+        for j = 1, table.getn(pezzi) do
+            local q = pezzi[j]
+            if q.Ruolo == 'scudo' and VDist2(p[1], p[3], q.Punto[1], q.Punto[3]) < 1 then return q end
+        end
+    end
+    return nil
+end
+
+-- Gli scudi di cittadella già fatti che adesso non ci sono: recupero.lua li chiede, e non sono scudi della base
+local function ScudiPersi(D, presenti)
+    local persi = 0
+    for i = 1, table.getn(D.Cittadelle) do
+        local pezzi = D.Cittadelle[i].Pezzi
+        for j = 1, table.getn(pezzi) do
+            local q = pezzi[j]
+            if q.Ruolo == 'scudo' and q.Fatto and not presenti[q] then persi = persi + 1 end
+        end
+    end
+    return persi
+end
+
 -- Quello che è vivo e quello che recupero.lua sta chiedendo, da una sola lista di strutture
 local function Guarda(brain)
     local D = brain.Difese
     local g = {
         terra = Vuoto(), aria = Vuoto(), Alto = {}, Totale = 0, Estrattori = 0, Generatore = false,
-        scudo = 0, ScudiFiniti = 0, radar = 0,
+        scudo = 0, ScudiFiniti = 0, radar = 0, Grossa = false,
     }
+    local scudiCittadella = {}
     for i = 1, table.getn(LATI) do g.Alto[LATI[i]] = Alto(brain, D.Elenchi[LATI[i]]) end
-    -- la base cresce oltre il raggio di Pressione.InBase: contando solo lì, quello messo più fuori si richiederebbe
-    -- all'infinito
     local x, z = brain:GetArmyStartPos()
-    local raggio = math.max(Pressione.RAGGIO_BASE, (brain.Base.Raggio or 0) + OLTRE_BASE)
+    local raggio = Pressione.Raggio(brain)
     local strutture = brain:GetListOfUnits(categories.STRUCTURE, false)
     for i = 1, table.getn(strutture) do
         local u = strutture[i]
@@ -217,7 +317,11 @@ local function Guarda(brain)
                 end
                 local p = u:GetPosition()
                 if (DIFESA[ruolo] or ruolo == 'scudo' or ruolo == 'radar') and VDist2(p[1], p[3], x, z) <= raggio then
-                    if DIFESA[ruolo] then
+                    local diCittadella = ruolo == 'scudo' and ScudoDiCittadella(D, p)
+                    if diCittadella then
+                        scudiCittadella[diCittadella] = true
+                    elseif DIFESA[ruolo] then
+                        if not finita and info.Massa >= GROSSA then g.Grossa = true end
                         Conta(g, info, 1)
                         if info.Terra or info.Aria then g.Totale = g.Totale + info.Massa end
                         for j = 1, table.getn(LATI) do
@@ -244,6 +348,7 @@ local function Guarda(brain)
         end
     end
     g.scudo = g.scudo + Recupero.InAttesaDi(brain, 'scudo')
+    g.scudo = g.scudo - math.min(ScudiPersi(D, scudiCittadella), (Recupero.InAttesaDi(brain, 'scudo')))
     g.radar = g.radar + Recupero.InAttesaDi(brain, 'radar')
     return g
 end
@@ -339,12 +444,14 @@ local function Rivedi(brain)
         local r = D.Richieste[i]
         if brain.Cantieri.Soddisfatte[r.Chiave] then
             table.remove(D.Richieste, i)
+            if r.Pezzo then r.Pezzo.Fatto, r.Pezzo.Richiesta, D.Corso.Progresso = true, nil, tick end
         else
             r.Stato = Stato(brain, r)
             if r.Stato ~= 'libera' then
                 r.Presa = tick
                 -- la prima volta: questo pezzo prende il posto di uno perso che adesso non si rifà
-                if not r.Sostituisce then
+                -- un pezzo di cittadella non prende il posto di una difesa persa
+                if not (r.Sostituisce or r.Pezzo) then
                     r.Sostituisce = true
                     Recupero.Sostituita(brain, Info(brain, r.Blueprint).Ruolo, r.Creata)
                 end
@@ -384,6 +491,224 @@ local function PerScoperto(c, g)
     return LATI
 end
 
+------------------------------------------------------------------------------------------------
+-- La cittadella in corso, una alla volta: D.Corso, da 'cerca' (il posto) a 'in corso' a 'finita' (restano i muretti)
+
+-- Il baricentro dei generatori di livello più alto, o nil
+local function Generatori(brain)
+    local alto, quanti, x, z = 0, 0, 0, 0
+    local strutture = brain:GetListOfUnits(categories.STRUCTURE * categories.ENERGYPRODUCTION, false)
+    for i = 1, table.getn(strutture) do
+        local u = strutture[i]
+        if Viva(u) and Finita(u) then
+            local info = Info(brain, u:GetUnitId())
+            if info.Ruolo == 'energia' then
+                if info.Livello > alto then alto, quanti, x, z = info.Livello, 0, 0, 0 end
+                if info.Livello == alto then
+                    local p = u:GetPosition()
+                    quanti, x, z = quanti + 1, x + p[1], z + p[3]
+                end
+            end
+        end
+    end
+    if quanti == 0 then return nil end
+    return { x / quanti, GetSurfaceHeight(x / quanti, z / quanti), z / quanti }
+end
+
+local function GrossaInCorso(brain, g)
+    if g.Grossa then return true end
+    local D = brain.Difese
+    for i = 1, table.getn(D.Richieste) do
+        if D.Richieste[i].Grossa then return true end
+    end
+    local pezzi = D.Corso and D.Corso.Pezzi or {}
+    for i = 1, table.getn(pezzi) do
+        if pezzi[i].Ruolo == 'grossa' and not (pezzi[i].Fatto or pezzi[i].Lasciato) then return true end
+    end
+    return false
+end
+
+-- Il sorteggio si fa una volta per ogni richiesta che sta per nascere: vero se al suo posto parte una cittadella
+local function Comincia(brain, c, g, lato)
+    local D = brain.Difese
+    if D.Sorteggiata[lato] or D.Corso or brain.Pressione.Attacco or not brain.Base.Pianta then return false end
+    D.Sorteggiata[lato] = true
+    if Random(1, 4) ~= 1 then return false end
+    local grossa = GrossaInCorso(brain, g)
+    local function Scelta(ruolo, livello, gonna) return PerCittadella(brain, ruolo, livello, gonna, grossa) end
+    local tick = GetGameTick()
+    local serve = Serve(c, g, 'terra') + Serve(c, g, 'aria')
+    local scelta = Cittadelle.Scegli(lato, Scelta, {
+        Scudo = g.ScudiFiniti > 0, Ultima = D.Ultima, Tetto = math.max(c.Limite, serve) - g.Totale,
+        Esclusa = function(nome) return D.Senza[nome] ~= nil and tick < D.Senza[nome] end,
+    })
+    if not scelta then return false end
+    D.NumeroCittadella = D.NumeroCittadella + 1
+    local fatte = {}
+    for i = 1, table.getn(D.Cittadelle) do fatte[i] = D.Cittadelle[i].Centro end
+    scelta.Chiave, scelta.Stato = 'cittadella:' .. D.NumeroCittadella, 'cerca'
+    scelta.Opzioni = { Vicino = scelta.Nome == 'nido' and Generatori(brain) or nil, Fatte = fatte }
+    D.Corso = scelta
+    return true
+end
+
+local function PerPezzo(a, b)
+    if a.Gruppo ~= b.Gruppo then return a.Gruppo < b.Gruppo end
+    if a.Distanza ~= b.Distanza then return a.Distanza < b.Distanza end
+    return a.N < b.N
+end
+
+-- Il posto c'è: la cittadella entra nello stato e da qui conta per intero
+local function Trovata(brain, corso, punti)
+    local D = brain.Difese
+    local centro, pezzi, massa = punti.Centro, {}, 0
+    for i = 1, table.getn(corso.Pezzi) do
+        local p, punto = corso.Pezzi[i], punti[i]
+        if punto then
+            table.insert(pezzi, {
+                N = i, Id = p.Id, Ruolo = p.Ruolo, Punto = punto, Fatto = false, Lasciato = false,
+                Gruppo = ORDINE_PEZZI[p.Ruolo] or 4, Distanza = VDist2(punto[1], punto[3], centro[1], centro[2]),
+            })
+            massa = massa + Info(brain, p.Id).Massa
+        end
+    end
+    table.sort(pezzi, PerPezzo)
+    corso.Pezzi, corso.Centro, corso.Giro, corso.Stato = pezzi, centro, punti.Giro, 'in corso'
+    corso.Inizio, corso.Progresso, corso.Opzioni = GetGameTick(), GetGameTick(), nil
+    table.insert(D.Cittadelle, corso)
+    D.Ultima, D.Sorteggiata[corso.Lato] = corso.Nome, nil
+    Diario.Scrivi(brain, 'difese', string.format('cittadella cosa=%s chiave=%s x=%d z=%d giro=%d pezzi=%d massa=%d',
+        corso.Nome, corso.Chiave, centro[1], centro[2], punti.Giro * 90, table.getn(pezzi), Intero(massa)))
+end
+
+local function Cerca(brain)
+    local D = brain.Difese
+    local corso = D.Corso
+    local punti, motivo = Base.Blocco(brain, corso.Chiave, corso.Pezzi, corso.Opzioni)
+    if punti then
+        Trovata(brain, corso, punti)
+    elseif motivo ~= 'in calcolo' then
+        Diario.Scrivi(brain, 'difese', 'cittadella senza posto cosa=' .. corso.Nome)
+        D.Senza[corso.Nome] = GetGameTick() + SENZA_POSTO
+        Base.LiberaBlocco(brain, corso.Chiave)
+        D.Corso = nil
+    end
+end
+
+-- La richiesta di un pezzo si toglie e il pezzo torna fra quelli da chiedere
+local function Ritira(brain, p)
+    Togli(brain, p.Richiesta)
+    p.Richiesta = nil
+end
+
+-- Lascia perdere i pezzi che non si riesce a fare; di muretti sotto attacco non se ne chiedono
+local function Scarta(brain, corso)
+    local tick = GetGameTick()
+    local pezzi = corso.Pezzi
+    for i = 1, table.getn(pezzi) do
+        local r = pezzi[i].Richiesta
+        if r and r.Stato == 'nata' then corso.Progresso = tick end
+    end
+    for i = 1, table.getn(pezzi) do
+        local p = pezzi[i]
+        local r = p.Richiesta
+        if r and r.Stato ~= 'nata' and tick - math.max(r.Creata, corso.Progresso) >= PEZZO_PERSO then
+            p.Lasciato = true
+            Ritira(brain, p)
+        elseif r and r.Stato == 'libera' and p.Ruolo == 'muro' and brain.Pressione.Attacco then
+            Ritira(brain, p)
+        end
+    end
+end
+
+-- Quanti pezzi mancano ancora: i muretti o tutti gli altri
+local function Mancanti(corso, muri)
+    local quanti = 0
+    for i = 1, table.getn(corso.Pezzi) do
+        local p = corso.Pezzi[i]
+        if (p.Ruolo == 'muro') == muri and not (p.Fatto or p.Lasciato) then quanti = quanti + 1 end
+    end
+    return quanti
+end
+
+local function Chiedi(brain, corso)
+    local D = brain.Difese
+    local tick = GetGameTick()
+    local aperte = Aperte(brain, 'cittadella')
+    for i = 1, table.getn(corso.Pezzi) do
+        local p = corso.Pezzi[i]
+        if aperte >= INSIEME_CITTADELLA then return end
+        if not (p.Fatto or p.Lasciato or p.Richiesta) and not (p.Ruolo == 'muro' and brain.Pressione.Attacco) then
+            p.Richiesta = {
+                Per = 'cittadella', Chiave = corso.Chiave .. ':' .. p.N, Blueprint = p.Id, Posizione = p.Punto,
+                Voce = 'Difese', Lato = 'militare', Creata = tick, Presa = tick, Stato = 'libera', Pezzo = p,
+            }
+            table.insert(D.Richieste, p.Richiesta)
+            aperte = aperte + 1
+        end
+    end
+end
+
+-- Finiti i pezzi è finita; i muretti che mancano ancora per un po', poi si chiude
+local function Concludi(brain, corso)
+    local D = brain.Difese
+    local tick = GetGameTick()
+    if corso.Stato == 'in corso' and Mancanti(corso, false) == 0 then
+        corso.Stato, corso.Fine = 'finita', tick
+        Diario.Scrivi(brain, 'difese', string.format('cittadella finita chiave=%s secondi=%d', corso.Chiave,
+            math.floor((tick - corso.Inizio) / 10)))
+    end
+    if corso.Stato == 'finita' and (Mancanti(corso, true) == 0 or tick - corso.Fine >= MURI_PERSI) then
+        for i = 1, table.getn(corso.Pezzi) do
+            if corso.Pezzi[i].Richiesta then Ritira(brain, corso.Pezzi[i]) end
+        end
+        Base.LiberaBlocco(brain, corso.Chiave)
+        D.Corso = nil
+        return true
+    end
+    return false
+end
+
+local function Segui(brain)
+    local D = brain.Difese
+    if D.Corso and D.Corso.Stato == 'cerca' then Cerca(brain) end
+    local corso = D.Corso
+    if not corso or corso.Stato == 'cerca' then return end
+    Scarta(brain, corso)
+    if not Concludi(brain, corso) then Chiedi(brain, corso) end
+end
+
+-- I pezzi non ancora nati contano dal momento in cui si è trovato il posto; quelli nati li vede Guarda
+local function ContaCittadella(brain, g)
+    local corso = brain.Difese.Corso
+    if not corso or corso.Stato == 'cerca' then return end
+    for i = 1, table.getn(corso.Pezzi) do
+        local p = corso.Pezzi[i]
+        local info = Info(brain, p.Id)
+        if DIFESA[info.Ruolo] and not (p.Fatto or p.Lasciato) and not (p.Richiesta and p.Richiesta.Stato == 'nata') then
+            Conta(g, info, 1)
+        end
+    end
+end
+
+-- Mentre se ne fa una, di quel lato non si chiedono difese sciolte, a meno di un attacco
+local function Occupa(brain, lato)
+    local corso = brain.Difese.Corso
+    return corso ~= nil and corso.Stato ~= 'finita' and corso.Lato == lato and not brain.Pressione.Attacco
+end
+
+-- La difesa grossa al posto delle piccole, metà delle volte che si può; o nil
+local function Grossa(brain, c, g, lato)
+    local manca = Serve(c, g, lato) - g[lato].Massa
+    local lista, possibili = Grosse(brain, lato), {}
+    for i = 1, table.getn(lista) do
+        local massa = Info(brain, lista[i]).Massa
+        if massa <= manca and massa <= c.Limite - g.Totale then table.insert(possibili, lista[i]) end
+    end
+    if not possibili[1] or GrossaInCorso(brain, g) or Random(1, 2) ~= 1 then return nil end
+    return possibili[Random(1, table.getn(possibili))]
+end
+
 local function Difendi(brain, c, g, no)
     local D = brain.Difese
     local ordine = PerScoperto(c, g)
@@ -396,6 +721,7 @@ local function Difendi(brain, c, g, no)
             if r.Stato == 'libera' then table.insert(libere, r) end
         end
     end
+    ContaCittadella(brain, g)
     for i = table.getn(libere), 1, -1 do
         local r = libere[i]
         local info = Info(brain, r.Blueprint)
@@ -411,7 +737,7 @@ local function Difendi(brain, c, g, no)
         local lato = ordine[i]
         local fretta = brain.Pressione[SCOPERTA[lato]] or brain.Pressione.Attacco
         local mancano = Serve(c, g, lato) - g[lato].Massa
-        while Aperte(brain, lato) < INSIEME_MOLTE do
+        while not Occupa(brain, lato) and Aperte(brain, lato) < INSIEME_MOLTE do
             local id = D.Prossimo[lato]
             if id and MetaSotto(g, lato) and Info(brain, id).Livello < g.Alto[lato] then id = nil end
             id = id or Scegli(brain, lato, MetaSotto(g, lato))
@@ -423,8 +749,12 @@ local function Difendi(brain, c, g, no)
             local info = Info(brain, id)
             if Aperte(brain, lato) >= INSIEME and not (fretta or mancano >= MOLTE * info.Massa) then break end
             if not Manca(brain, c, g, lato, info.Massa) then break end
+            if Comincia(brain, c, g, lato) then break end
+            local grossa = Grossa(brain, c, g, lato)
+            if grossa then id, info = grossa, Info(brain, grossa) end
             local r = Nuova(brain, lato, id)
-            D.Prossimo[lato] = nil
+            r.Grossa = grossa ~= nil or nil
+            D.Prossimo[lato], D.Sorteggiata[lato] = nil, nil
             Chiede(brain, r, Serve(c, g, lato), c.Abbiamo[lato], c.Visto[lato])
             Conta(g, info, 1)
         end
@@ -463,7 +793,8 @@ end
 
 -- Radar, primo scudo, il lato più scoperto, l'altro, gli altri scudi
 local function Elenco(brain, ordine, haScudo)
-    local gruppi = haScudo and { 'radar', ordine[1], ordine[2], 'scudo' } or { 'radar', 'scudo', ordine[1], ordine[2] }
+    local gruppi = haScudo and { 'radar', 'cittadella', ordine[1], ordine[2], 'scudo' }
+        or { 'radar', 'scudo', 'cittadella', ordine[1], ordine[2] }
     local richieste = brain.Difese.Richieste
     local lista = {}
     for i = 1, table.getn(gruppi) do
@@ -479,10 +810,12 @@ end
 local function Riferisci(brain)
     local s = brain.Difese.Stato
     local t, a = s.terra, s.aria
+    local cittadelle = table.getn(brain.Difese.Cittadelle)
     Diario.Scrivi(brain, 'difese', string.format(
         'terra=%d/%d massa=%d/%d aria=%d/%d massa=%d/%d scudi=%d/%d radar=%d speso=%d limite=%d no=%s',
         t.Finiti, t.Tutti, Intero(t.Massa), Intero(t.Serve), a.Finiti, a.Tutti, Intero(a.Massa), Intero(a.Serve),
-        s.ScudiFiniti, s.Scudi, s.Radar, Intero(s.Speso), Intero(s.Limite), s.No))
+        s.ScudiFiniti, s.Scudi, s.Radar, Intero(s.Speso), Intero(s.Limite), s.No)
+        .. (cittadelle > 0 and ' cittadelle=' .. cittadelle or ''))
 end
 
 local function Giro(brain)
@@ -490,6 +823,7 @@ local function Giro(brain)
     local inizio = GetSystemTimeSecondsOnlyForProfileUse()
     Aggiorna(brain)
     Rivedi(brain)
+    Segui(brain)
     local g = Guarda(brain)
     D.Quattro = D.Quattro or g.Estrattori >= ESTRATTORI_RADAR
     D.Otto = D.Otto or g.Estrattori >= ESTRATTORI_MINIMO
@@ -498,6 +832,7 @@ local function Giro(brain)
     local c = { Minimo = D.Otto and speso * MINIMO / 2 or 0, Abbiamo = {} }
     local limite
     c.Visto, c.Parte, limite = Visto(brain, speso)
+    c.Limite = limite
     local stato = { Totale = g.Totale, Speso = speso, Limite = limite }
     for i = 1, table.getn(LATI) do
         local lato = LATI[i]
@@ -545,7 +880,12 @@ function Crea(brain)
         Info = {}, -- [UnitId] = { Ruolo, Terra, Aria, Livello, Massa }
         Candidati = nil, -- gli edifici dei blueprint che potrebbero servire, una volta
         Firma = nil, -- i tipi di mani per cui valgono gli elenchi
-        Elenchi = { terra = {}, aria = {}, scudo = {}, radar = {} },
+        Elenchi = nil,
+        Cittadelle = {}, -- { Nome, Lato, Livello, Chiave, Centro, Giro, Specchio, Pezzi, Stato }: le cittadelle trovate
+        Corso = nil, -- quella che si sta facendo
+        Ultima = nil, Senza = {}, -- il nome dell'ultima; [nome] = tick fino a cui non si riprova
+        Sorteggiata = {}, -- [lato] = per la prossima richiesta si è già tirato
+        NumeroCittadella = 0,
         Prossimo = {}, -- [lato] = il pezzo già sorteggiato: risorteggiarlo a ogni giro favorirebbe i meno cari
         Richieste = {}, -- { Per, Chiave, Blueprint, Voce, Lato, Creata, Presa, Stato, Sostituisce }
         Numero = 0,
