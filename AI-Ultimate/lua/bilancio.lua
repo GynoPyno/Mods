@@ -33,6 +33,9 @@ local VOCI = {
     Unita = true, Scudi = true, Riparazioni = true,
 }
 local LATI = { economia = true, militare = true }
+-- chi non aspetta un lavoro prenotato
+local ANCHE_PRENOTATA = { Estrattori = true, Difese = true, AereiDifesa = true, Ingegneri = true }
+local PRENOTATA_VALE = 15 -- tick
 
 local VOCE_DI_CLASSE = {
     Economia = 'Crescita', Difese = 'Difese', Contraerea = 'Difese', Fabbriche = 'Fabbriche', Radar = 'Fabbriche',
@@ -755,6 +758,12 @@ function EnergiaNegata(brain)
     return 0
 end
 
+-- Un lavoro grosso non troverebbe mai posto, se quelli piccoli continuano a prendersi ciò che si libera: chi lo
+-- chiede prenota la sua parte, e gli altri aspettano. Dura poco: si rinnova chiedendo di nuovo.
+function Prenota(brain, lavoro)
+    brain.Bilancio.Prenotata = { Massa = lavoro.Massa, Energia = lavoro.Energia, Fino = GetGameTick() + PRENOTATA_VALE }
+end
+
 local function FermoPerEnergia(brain)
     local fermi = brain.Bilancio.Fermi
     for i = 1, table.getn(fermi) do
@@ -812,9 +821,13 @@ function Permesso(brain, lavoro)
     local energia = Conto(brain, 'ENERGY')
     -- chi è in cammino non consuma ancora, ma la sua parte è già presa
     local promesse = b.Promesse
+    local suaMassa, suaEnergia = 0, 0
+    if b.Prenotata and GetGameTick() < b.Prenotata.Fino and not (lavoro.Prenota or ANCHE_PRENOTATA[voce]) then
+        suaMassa, suaEnergia = b.Prenotata.Massa, b.Prenotata.Energia
+    end
     local adesso = energia.Richiesta
-    energia.Richiesta = adesso + promesse.Energia
-    massa.Richiesta = massa.Richiesta + promesse.Massa
+    energia.Richiesta = adesso + promesse.Energia + suaEnergia
+    massa.Richiesta = massa.Richiesta + promesse.Massa + suaMassa
     if FermoPerEnergia(brain) or energia.Richiesta + lavoro.Energia - DagliEstrattori(brain) > energia.Nuovo
         -- le costruzioni finiscono: un consumo che resta si confronta solo con gli altri che restano
         or (lavoro.Mantenimento > 0 and lavoro.Mantenimento > energia.Entrata - (b.Fisso or energia.Richiesta)) then
@@ -834,7 +847,7 @@ function Permesso(brain, lavoro)
     if InCoda(brain, lavoro) then return false, 'massa' end
     if massa.Richiesta + lavoro.Massa <= massa.Nuovo then return true end
     local spesa, parte = b.OraMilitare, 100 - b.Quota
-    local inArrivo = promesse.Militare
+    local inArrivo = promesse.Militare + suaMassa
     if voce == 'Crescita' then
         -- un posto suo: i potenziamenti occupano sempre tutta la quota, e i magazzini devono venire prima dei T3
         spesa, parte = b.OraCrescita, b.Quota / 2
@@ -867,6 +880,7 @@ function Crea(brain)
         Raggiunta = nil, -- la scorta di energia più alta avuta finora
         Scudi = true, -- almeno uno scudo finito; prima del primo giro si suppone di sì
         Avanza = 'no', -- che cosa avanza: lo leggerà chi decide fabbriche e ingegneri
+        Prenotata = nil, -- { Massa, Energia, Fino }: la parte di un lavoro grosso che sta per cominciare
         MassaDiTroppo = false, -- con la scorta quasi piena gli estrattori si possono spegnere
         Giri = 0,
         Cambiato = 0, -- ultimo tick in cui sono cambiati Scoperta, Attacco o Lontano

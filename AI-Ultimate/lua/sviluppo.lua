@@ -13,6 +13,7 @@ local OGNI_RIGA = 300
 local AVANZA_DA = 300
 local PARTENZA_ENTRO = 50
 local RIPROVA = 600
+local ASPETTA_POSTO = 600 -- quanto si tiene prenotata l'energia per la prima principale
 
 local ATTESA, ATTESA_FRETTA = 60, 120 -- secondi di massa della zona che pagano la principale
 local QUOTA = 0.2 -- della massa della zona, ai potenziamenti
@@ -284,6 +285,23 @@ end
 ------------------------------------------------------------------------------------------------
 -- Gli ordini
 
+-- Vero se nessuna zona ha già una principale di quel livello, finita o in arrivo, e non si è appena rinunciato
+local function Prima(brain, l, tick)
+    local S = brain.Sviluppo
+    if S.SenzaPosto and tick - S.SenzaPosto < RIPROVA then return false end
+    local livello = Produzione.Livello(l.Id)
+    local finite = Produzione.Finite(brain)
+    for i = 1, table.getn(finite) do
+        local id = finite[i]:GetUnitId()
+        local nuova = finite[i]:IsUnitState('Upgrading') and finite[i]:GetFocusUnit()
+        if (Principale(id) and Produzione.Livello(id) >= livello)
+            or (nuova and Viva(nuova) and Principale(nuova:GetUnitId()) and Produzione.Livello(nuova:GetUnitId()) >= livello) then
+            return false
+        end
+    end
+    return true
+end
+
 -- Vero se il lavoro va tenuto
 local function Segui(brain, l, finite, tick)
     local S = brain.Sviluppo
@@ -302,13 +320,32 @@ local function Segui(brain, l, finite, tick)
         -- aspettando può essere andata persa la principale
         local ancora = u:CanBuild(l.Id) and (Principale(l.Id)
             or Guida(finite, __blueprints[l.Id].General.FactionName) >= Produzione.Livello(l.Id))
-        if ancora and Bilancio.Permesso(brain, Modello(u, l.Id)) then
+        local modello = Modello(u, l.Id)
+        local prima = ancora and Prima(brain, l, tick)
+        modello.Prenota = prima
+        local si, motivo = false, nil
+        if ancora then si, motivo = Bilancio.Permesso(brain, modello) end
+        if si then
             IssueClearCommands({ u })
             IssueUpgrade({ u }, l.Id)
             l.Ordinato = tick
             Diario.Scrivi(brain, 'sviluppo', string.format('potenzia cosa=%s in=%s perche=%s zona=%s insieme=%d/%d',
                 u:GetUnitId(), l.Id, l.Perche, l.Zona, l.Insieme, l.Massime))
             return true
+        end
+        if motivo then S.No[motivo] = (S.No[motivo] or 0) + 1 end
+        -- la prima di un livello apre generatori e ingegneri migliori: non deve aspettare che avanzi qualcosa
+        if prima and modello.Energia <= brain:GetEconomyIncome('ENERGY') * 10 / 2 then
+            if not l.Aspetta then
+                l.Aspetta = tick
+                Diario.Scrivi(brain, 'sviluppo', string.format('prenota cosa=%s in=%s energia=%d massa=%d', u:GetUnitId(),
+                    l.Id, math.floor(modello.Energia), math.floor(modello.Massa)))
+            end
+            if tick - l.Aspetta < ASPETTA_POSTO then
+                Bilancio.Prenota(brain, modello)
+                return true
+            end
+            S.SenzaPosto = tick
         end
     end
     Produzione.Riserva(brain, u, false)
@@ -353,7 +390,13 @@ local function Riferisci(brain, perZona)
         parti[i] = string.format('%s=%d/%d/%d principali=%d/%d/%d meta=%d', zona, tutte[1], tutte[2], tutte[3],
             principali[1], principali[2], principali[3], brain.Sviluppo.Meta[zona])
     end
-    Diario.Scrivi(brain, 'sviluppo', table.concat(parti, ' ') .. ' potenziano=' .. potenziano)
+    local no, conta = {}, brain.Sviluppo.No
+    for motivo in conta do table.insert(no, motivo) end
+    table.sort(no)
+    for i = 1, table.getn(no) do no[i] = no[i] .. ':' .. conta[no[i]] end
+    brain.Sviluppo.No = {}
+    Diario.Scrivi(brain, 'sviluppo', table.concat(parti, ' ') .. ' potenziano=' .. potenziano .. ' no='
+        .. (no[1] and table.concat(no, ',') or '-'))
 end
 
 local function Giro(brain)
@@ -405,6 +448,8 @@ function Crea(brain)
         Lavori = {}, -- { Unita, Id, Zona, Perche, Insieme, Massime, Ordinato }: riservate e ordinate, non ancora partite
         Avviati = {}, -- le fabbriche che si stanno potenziando per ordine nostro
         Esclusi = {}, -- [unità] = tick da cui si riprova
+        No = {}, -- [motivo] = permessi negati dall'ultima riga
+        SenzaPosto = nil, -- tick in cui si è rinunciato a tenere prenotata l'energia
         AvanzaDal = nil, -- tick da cui la massa avanza senza interruzioni
         ProssimaScelta = 0,
         ProssimaRiga = OGNI_RIGA,
