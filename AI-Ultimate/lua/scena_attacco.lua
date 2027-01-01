@@ -535,6 +535,48 @@ local function Dopo(brain)
         alLavoro, table.getn(C.Mani)))
 end
 
+-- Il comandante ferito: tre carri accanto a lui e la vita al 45%. Nelle prove di prima non lo colpiva mai nessuno.
+local function Comandante(brain)
+    local C = brain.Comandante
+    if not (C and C.Unita) then return end -- il modulo non gira, o non l'ha mai visto
+    local u = C.Unita
+    if not Viva(u) then return Saltato(brain, 'comandante', 'morto') end
+    local nemico, strada = PrimoNemico(brain), brain.Base.Strada
+    if not (nemico and strada) then return Saltato(brain, 'comandante', 'nessun nemico o nessuna strada') end
+    local qui, casa = u:GetPosition(), Casa(brain)
+    local da = { qui[1], qui[2], qui[3] } -- una copia: nel gioco quella tabella segue l'unità
+    local punto = SullaStrada(strada, casa, 110)
+    local dx, dz = punto[1] - da[1], punto[2] - da[3]
+    local d = math.max(1, math.sqrt(dx * dx + dz * dz))
+    local carri = {}
+    for i = 1, 3 do
+        carri[i] = Crea(brain, CARRI_T2[nemico:GetFactionIndex()], da[1] + 45 * dx / d + 4 * (i - 2), da[3] + 45 * dz / d,
+            nemico.Army)
+    end
+    Carica(carri, da)
+    WaitTicks(21)
+    if Viva(u) then u:SetHealth(u, math.min(u:GetHealth(), 0.45 * u:GetMaxHealth())) end
+    for giro = 1, 14 do
+        WaitTicks(51)
+        if not Viva(u) then
+            Scrivi(brain, 'comandante morto')
+            break
+        end
+        -- mezzo minuto di pericolo, poi deve tornare al lavoro
+        if giro == 6 then Distruggi(carri) end
+        local p, vivi, vicino = u:GetPosition(), Vive(carri), nil
+        for i = 1, table.getn(vivi) do
+            local q = vivi[i]:GetPosition()
+            local lontano = VDist2(p[1], p[3], q[1], q[3])
+            if not vicino or lontano < vicino then vicino = lontano end
+        end
+        Scrivi(brain, string.format('comandante secondi=%d stato=%s vita=%s x=%d z=%d spostato=%d carri=%d vicino=%s',
+            5 * giro, C.Stato, Percento(u), Intero(p[1]), Intero(p[3]), Intero(VDist2(p[1], p[3], da[1], da[3])),
+            table.getn(vivi), vicino and tostring(Intero(vicino)) or '-'))
+    end
+    Distruggi(carri)
+end
+
 local function Scena(brain)
     local inizio = GetGameTick()
     local scena = { Scudi = {}, Riservati = {} }
@@ -551,6 +593,7 @@ local function Scena(brain)
     Fino(inizio, 270)
     Attacco(brain, scena)
     Dopo(brain)
+    Comandante(brain)
     KillThread(filo)
     Scrivi(brain, 'fine')
 end
