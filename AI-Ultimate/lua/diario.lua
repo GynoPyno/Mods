@@ -17,6 +17,7 @@ Canali = {
     produzione = true,
     sviluppo = true,
     difese = true,
+    potenziare = true,
     comandante = true,
 }
 

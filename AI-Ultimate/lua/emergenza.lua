@@ -196,7 +196,11 @@ local function Cerca(brain, categoria, prima, vale)
 end
 
 -- Prima energia e scudi, poi le fabbriche, poi il resto dal più caro
+-- Chi ripara uno scudo che si potenzia consuma e non fa niente (lo dice FAF in StructureUnit.lua)
+local function ScudoCheSale(u) return u:IsUnitState('Upgrading') and u:GetBlueprint().CategoriesHash.SHIELD end
+
 local function Danneggiato(u, aperto)
+    if ScudoCheSale(u) then return nil end
     if u:GetHealth() >= u:GetMaxHealth() * (aperto and 1 or RIPARA_SOTTO) then return nil end
     local bp = u:GetBlueprint()
     local c = bp.CategoriesHash
@@ -209,7 +213,7 @@ end
 function QuotaScudo(u) return u.MyShield:GetHealth() / u.MyShield:GetMaxHealth() end
 
 local function Scarico(u, aperto)
-    if not u:ShieldIsOn() then return nil end
+    if not u:ShieldIsOn() or ScudoCheSale(u) then return nil end
     local quota = QuotaScudo(u)
     if quota >= (aperto and SCUDO_PIENO or RICARICA_SOTTO) then return nil end
     return 1, quota
