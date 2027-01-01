@@ -311,10 +311,12 @@ end
 ------------------------------------------------------------------------------------------------
 -- Il conto, ogni 50 tick
 
--- La massa al secondo che resta a chi costruisce, tolte fabbriche ed estrattori che si potenziano
+-- La massa al secondo che resta a chi costruisce, tolte fabbriche, estrattori che si potenziano, stazioni e droni
 local function MassaDelleMani(brain)
     local nuovo = Bilancio.Conto(brain, 'MASS').Nuovo
-    local unita = brain:GetListOfUnits(FABBRICHE + categories.STRUCTURE * categories.MASSEXTRACTION, false)
+    -- chi spende massa da sé: quella non va a ingegneri nuovi. I droni delle stazioni sono POD
+    local unita = brain:GetListOfUnits(FABBRICHE + categories.STRUCTURE * categories.MASSEXTRACTION
+        + categories.STRUCTURE * categories.ENGINEERSTATION + categories.POD, false)
     local consumo = 0
     for i = 1, table.getn(unita) do
         local u = unita[i]
@@ -325,7 +327,9 @@ local function MassaDelleMani(brain)
         local u = fermi[i].Unita
         if Viva(u) then
             local c = u:GetBlueprint().CategoriesHash
-            if c.STRUCTURE and (c.FACTORY or c.MASSEXTRACTION) then consumo = consumo + fermi[i].Massa end
+            if c.POD or c.STRUCTURE and (c.FACTORY or c.MASSEXTRACTION or c.ENGINEERSTATION) then
+                consumo = consumo + fermi[i].Massa
+            end
         end
     end
     return math.max(0, nuovo - consumo)

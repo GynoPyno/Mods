@@ -19,6 +19,7 @@ Canali = {
     difese = true,
     potenziare = true,
     comandante = true,
+    stazioni = true,
 }
 
 function Scrivi(brain, canale, testo)

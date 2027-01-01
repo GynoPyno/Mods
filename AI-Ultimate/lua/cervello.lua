@@ -16,6 +16,7 @@ local Sviluppo = import('/mods/AI-Ultimate/lua/sviluppo.lua')
 local Recupero = import('/mods/AI-Ultimate/lua/recupero.lua')
 local Difese = import('/mods/AI-Ultimate/lua/difese.lua')
 local Potenziare = import('/mods/AI-Ultimate/lua/potenziare.lua')
+local Stazioni = import('/mods/AI-Ultimate/lua/stazioni.lua')
 local Comandante = import('/mods/AI-Ultimate/lua/comandante.lua')
 
 AIBrain = Class(StandardBrain) {
@@ -37,6 +38,7 @@ AIBrain = Class(StandardBrain) {
         Sviluppo.Crea(self)
         Potenziare.Crea(self)
         Difese.Crea(self)
+        Stazioni.Crea(self)
         Comandante.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
@@ -117,6 +119,7 @@ AIBrain = Class(StandardBrain) {
             -- dopo: legge la massa per zona che produzione ha già contato
             Sviluppo.Avvia(self)
             Difese.Avvia(self)
+            Stazioni.Avvia(self)
             Potenziare.Avvia(self)
             Comandante.Avvia(self)
         end

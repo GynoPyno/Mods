@@ -31,6 +31,7 @@ local VUOTO_SERVE = { terra = true, aria = true, antiatomica = true, altro = tru
 local PESO_SCUDO = { energia = 3, idrocarburi = 2.2, strategica = 3 }
 local ANGOLO_LATO = { E = 0, S = math.pi / 2, W = math.pi, N = -math.pi / 2 }
 local DUE_PI = 2 * math.pi
+STAZIONI_PER_FABBRICA = 4
 
 ------------------------------------------------------------------------------------------------
 -- Piccoli conti
@@ -47,6 +48,36 @@ local function Gradi(a)
 end
 
 local function SiNo(x) return x and 'si' or 'no' end
+
+------------------------------------------------------------------------------------------------
+-- Dove arriva una stazione. Sta qui perché serve anche a stazioni.lua, e base non può importarlo.
+
+local portate = {} -- [id]
+
+local function Positivo(x) return x and x > 0 and x or nil end
+
+-- Il raggio entro cui una stazione aiuta, o nil. Lo zero vale come mancante: FAF mette GuardScanRadius = 0 agli
+-- edifici che non sono ENGINEER, fra cui la stazione UEF
+function Portata(id)
+    local p = portate[id]
+    if p == nil then
+        local bp = __blueprints[id]
+        local ai = bp.AI or {}
+        local a, b = Positivo(ai.GuardScanRadius), Positivo(ai.StagingPlatformScanRadius)
+        p = a and b and math.min(a, b) or a or b or Positivo(bp.Economy.MaxBuildDistance) or false
+        portate[id] = p
+    end
+    return p or nil
+end
+
+-- Se una stazione in (x, z) arriva alla fabbrica in (fx, fz) con la gonna larga `lato`. La portata (anche nil) la dà
+-- chi chiama, una volta per stazione: qui si passa per ogni coppia
+function Arriva(portata, x, z, fx, fz, lato)
+    if not portata then return false end
+    -- sui quadrati: senza radice il conto di tutte le coppie costa meno
+    local dx, dz, r = x - fx, z - fz, portata + lato / 2 - 2
+    return r >= 0 and dx * dx + dz * dz <= r * r
+end
 
 ------------------------------------------------------------------------------------------------
 -- Il lavoro a pezzi
@@ -338,9 +369,20 @@ local VOTI = {
     end,
 
     stazione = function(S, k)
-        local v = -math.abs(k.p - 4) / 10 - math.abs(k.q) / 20
+        local arrivate, piene, vicina = 0, 0, nil
+        for i = 1, table.getn(S.Fabbriche) do
+            local f = S.Fabbriche[i]
+            local d = Fra(f, k)
+            if not vicina or d < vicina then vicina = d end
+            if Arriva(S.Portata, k.X, k.Z, f.X, f.Z, f.Lato) then
+                if f.Libera then arrivate = arrivate + 1 else piene = piene + 1 end
+            end
+        end
+        local v = arrivate > 0 and 2 * math.min(arrivate, 4) or -20
+        if vicina then v = v - vicina / 10 end
         if k.Vicini[1] then v = v - 1.5 end
-        return v - 3 * Distanti(S.Stazioni, k, 25)
+        -- al massimo quattro per fabbrica: una quinta solo se non c'è un altro posto
+        return v - 10 * piene
     end,
 
     altro = function(S, k)
@@ -476,6 +518,41 @@ local function SegnaScudo(brain, S, cose)
     end
 end
 
+-- Un potenziamento mette due edifici nello stesso punto: si contano una volta
+local function GiaVisto(lista, cosa)
+    for i = 1, table.getn(lista) do
+        if Fra(lista[i], cosa) < 1 then return true end
+    end
+    return false
+end
+
+-- Le fabbriche di terra e d'aria, finite o no, e se hanno ancora posto per una stazione
+local function SegnaFabbriche(brain, S, cose)
+    local stazioni = {}
+    for i = 1, table.getn(S.Stazioni) do
+        local s = S.Stazioni[i]
+        if not GiaVisto(stazioni, s) then table.insert(stazioni, { X = s.X, Z = s.Z, Portata = Portata(s.Id) }) end
+        Spendi(brain, i / 20)
+    end
+    local fabbriche = S.Fabbriche
+    S.Portata = Portata(S.Id)
+    for i = 1, table.getn(cose) do
+        local c = cose[i]
+        if c.Stato == 'nostra' and (c.Ruolo == 'terra' or c.Ruolo == 'aria') then
+            local categorie = __blueprints[c.Id].CategoriesHash
+            if not (categorie.NAVAL or categorie.GATE) and not GiaVisto(fabbriche, c) then
+                local lato, quante = Pianta.Forma(c.Id).LatoX, 0
+                for j = 1, table.getn(stazioni) do
+                    local s = stazioni[j]
+                    if Arriva(s.Portata, s.X, s.Z, c.X, c.Z, lato) then quante = quante + 1 end
+                end
+                table.insert(fabbriche, { X = c.X, Z = c.Z, Lato = lato, Libera = quante < STAZIONI_PER_FABBRICA })
+                Spendi(brain, table.getn(stazioni) / 20)
+            end
+        end
+    end
+end
+
 local function Prepara(brain, id)
     local B = brain.Base
     local P = B.Pianta
@@ -486,6 +563,7 @@ local function Prepara(brain, id)
         X = P.Centro[1], Z = P.Centro[2], Quota = GetSurfaceHeight(P.Centro[1], P.Centro[2]),
         ScartoX = f.InizioX + f.LatoX / 2, ScartoZ = f.InizioZ + f.LatoZ / 2,
         Scudi = {}, Dentro = {}, Torrette = {}, Contraeree = {}, Antimissili = {}, Stazioni = {}, Grandi = {},
+        Fabbriche = {},
         PrimaFabbrica = true,
     }
     local cose = {}
@@ -528,6 +606,7 @@ local function Prepara(brain, id)
     if f.Grosso or VUOTO_SERVE[f.Ruolo] then SegnaVuoto(brain, S, cose) end
     if f.Ruolo == 'torretta' or f.Ruolo == 'contraerea' then SegnaBordo(S, cose) end
     if f.Ruolo == 'strategica' then S.Artiglieria = Artiglieria(id) end
+    if f.Ruolo == 'stazione' then SegnaFabbriche(brain, S, cose) end
     return S
 end
 
@@ -595,6 +674,7 @@ local function Candidati(brain, S, r)
                         -- chi guarda tutti gli altri come lui costa di più
                         if S.Ruolo == 'torretta' then costo = costo + table.getn(S.Torrette) / 20 end
                         if S.Ruolo == 'contraerea' then costo = costo + table.getn(S.Contraeree) / 20 end
+                        if S.Ruolo == 'stazione' then costo = costo + table.getn(S.Fabbriche) / 10 end
                     end
                 end
                 Spendi(brain, costo)
