@@ -132,6 +132,40 @@ function InAttesa(brain, zona)
     return quante
 end
 
+-- Quanti pezzi di quel ruolo si stanno chiedendo e non sono ancora nati, quanta massa valgono e quali blueprint sono.
+-- Una voce appena caduta (Chiesta nil) non è ancora stata giudicata e conta; una che si è deciso di non rifare adesso
+-- (sotto attacco e scoperta, o T1 superata) no.
+function InAttesaDi(brain, ruolo)
+    local quante, massa, ids = 0, 0, {}
+    local lista = brain.Recupero.Lista
+    for i = 1, table.getn(lista) do
+        local voce = lista[i]
+        if voce.Ruolo == ruolo and voce.Chiesta ~= false and not Nata(brain, Chiave(voce)) then
+            local id = voce.Chiesta or voce.Id
+            quante = quante + 1
+            massa = massa + (__blueprints[id].Economy.BuildCostMass or 0)
+            table.insert(ids, id)
+        end
+    end
+    return quante, massa, ids
+end
+
+-- difese.lua ha una mano su un pezzo nuovo di quel ruolo, chiesto al tick `creata`: la voce più vecchia fra quelle
+-- che non si chiedevano (adesso, o dopo quel tick) non si rifà più, o ne nascerebbero due. Il "dopo" serve quando
+-- l'attacco finisce: la voce torna richiesta nello stesso giro in cui il pezzo nuovo trova la mano.
+function Sostituita(brain, ruolo, creata)
+    local lista = brain.Recupero.Lista
+    for i = 1, table.getn(lista) do
+        local voce = lista[i]
+        if voce.Ruolo == ruolo and (voce.Chiesta == false or (voce.Ferma and voce.Ferma >= creata))
+            and not Nata(brain, Chiave(voce)) then
+            Diario.Scrivi(brain, 'cantieri', string.format('sostituita cosa=%s chiave=%s', voce.Id, Chiave(voce)))
+            table.remove(lista, i)
+            return
+        end
+    end
+end
+
 local function Scudato(brain, punto)
     local scudi = brain:GetListOfUnits(categories.STRUCTURE * categories.SHIELD, false)
     for i = 1, table.getn(scudi) do
@@ -201,15 +235,18 @@ local function Rifare(brain, richieste)
     local presi = {}
     for i = 1, table.getn(ordinate) do
         local voce = ordinate[i]
+        voce.Chiesta = false
         local come = not Superate(brain, voce.Ruolo, voce.Livello) and Come(brain, voce.Id)
         -- senza più fabbriche si rifà anche sotto i colpi, o l'attacco finirebbe solo con la base
         if come and (not brain.Pressione.Attacco or AlRiparo(brain, Chiave(voce), come, presi)
             or (voce.Zona and not HaFabbrica(brain))) then
+            voce.Chiesta = come
             table.insert(richieste, {
                 Chiave = Chiave(voce), Voce = DIFESE[voce.Ruolo] and 'Difese' or 'Fabbriche', Lato = 'militare',
                 Blueprint = come,
             })
         end
+        if not voce.Chiesta then voce.Ferma = tick end
     end
 end
 

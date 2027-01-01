@@ -23,6 +23,8 @@ local TETTO_T1 = 30
 local QUOTA_TETTO = 0.05
 local FABBRICHE_MASSIME = 6
 local OCCUPATE_BASTANO = 0.8
+local INGEGNERI_PRIMA = 2 -- dopo questi, il primo esploratore passa davanti agli altri
+local OGNI_PRESTO = 300
 local MASSA_MINIMA, MASSA_MASSIMA = 40, 2000 -- delle unità delle fabbriche
 
 local ZONE = { 'terra', 'aria' }
@@ -387,6 +389,15 @@ local function Elenco(brain)
     Cantieri.Elenco(brain, 'produzione', richieste)
 end
 
+-- Le fabbriche di una zona: finite, iniziate, in rifacimento e chieste ma non ancora nate
+local function Quante(brain, zona, perZona, costruite)
+    local chiesta = brain.Produzione.Chieste[zona]
+    -- quelle che recupero.lua sta rifacendo contano già, o ne nascerebbero due
+    local quante = table.getn(perZona[zona]) + costruite[zona] + Recupero.InAttesa(brain, zona)
+    if chiesta and not Nata(brain, chiesta.Chiave) then quante = quante + 1 end
+    return quante
+end
+
 local function Fabbriche(brain, perZona, costruite)
     local P = brain.Produzione
     local parti = Parti(brain)
@@ -399,10 +410,8 @@ local function Fabbriche(brain, perZona, costruite)
             P.Chieste[zona], chiesta, cambiate = nil, nil, true
         end
         local finite = perZona[zona]
-        -- quelle che recupero.lua sta rifacendo contano già, o ne nascerebbero due
         local inAttesa = Recupero.InAttesa(brain, zona)
-        local quante = table.getn(finite) + costruite[zona] + inAttesa
-        if chiesta and not Nata(brain, chiesta.Chiave) then quante = quante + 1 end
+        local quante = Quante(brain, zona, perZona, costruite)
 
         -- il tetto vale per le T1: le altre sono T1 potenziate
         local t1 = costruite[zona] + inAttesa
@@ -427,13 +436,21 @@ local function Fabbriche(brain, perZona, costruite)
             local serve
             if quante == 0 then
                 -- la prima: di terra sempre, d'aria dopo due di terra o se a piedi non si arriva
-                serve = zona == 'terra' or table.getn(perZona.terra) >= 2 or not brain.Base.Strada
+                local piano = brain.Profilo.Piano
+                local diTerra = (piano == 'aria' or piano == 'sbarchi') and 1 or 2
+                serve = zona == 'terra' or table.getn(perZona.terra) >= diTerra or not brain.Base.Strada
             elseif soloSupporto then
                 -- una di supporto non diventa principale: senza una T1 nuova non se ne rifà nessuna
                 serve = not brain.Pressione.Attacco
             else
                 serve = not brain.Pressione.Attacco and t1 < FABBRICHE_MASSIME and spesa ~= nil
                     and massa / spesa >= quante + 1 and occupate ~= nil and occupate >= OCCUPATE_BASTANO
+            end
+            -- in apertura una sola in tutto: la massa che resta serve agli estrattori
+            local apertura = brain.Economia.Apertura
+            if (apertura == 'fabbrica' or apertura == 'estrattori')
+                and Quante(brain, 'terra', perZona, costruite) + Quante(brain, 'aria', perZona, costruite) > 0 then
+                serve = false
             end
             if serve then
                 P.Numero = P.Numero + 1
@@ -487,6 +504,19 @@ end
 
 local function Lavora(brain, g, f, zona)
     local P = brain.Produzione
+    local mezzo = SCOUT_ZONA[zona]
+    local presto = P.Presto[zona]
+    if brain.Esploratori.Servono[mezzo] > 0 and brain.Esploratori.Presenti[mezzo] == 0 and g.Scout[zona] == 0
+        and g.Quanti >= INGEGNERI_PRIMA and (not presto or g.Tick - presto >= OGNI_PRESTO) then
+        local scout = Primo(P, f, P.Elenchi.Esploratori[zona])
+        if scout then
+            -- costa 12 di massa: il bilancio si avvisa, ma un no non lo ferma
+            Permesso(brain, f, scout, VOCE_ZONA[zona], false)
+            P.Presto[zona] = g.Tick
+            return Ordina(P, g, f, 'esploratore', scout, 'esploratore')
+        end
+    end
+
     local id = Primo(P, f, P.Elenchi.Ingegneri)
     -- con una T2 o una T3 gli ingegneri li fanno loro, se no i posti T1 restano pieni e la forza non cresce
     if id and (Livello(id) > 1 or g.Livello == 1 or g.Quanti < MINIMO) and Serve(brain, g, Livello(id))
@@ -498,7 +528,7 @@ local function Lavora(brain, g, f, zona)
         end
     end
 
-    local servono = brain.Esploratori.Servono[SCOUT_ZONA[zona]] - brain.Esploratori.Presenti[SCOUT_ZONA[zona]]
+    local servono = brain.Esploratori.Servono[mezzo] - brain.Esploratori.Presenti[mezzo]
     if servono > g.Scout[zona] then
         id = Primo(P, f, P.Elenchi.Esploratori[zona])
         if id and Permesso(brain, f, id, VOCE_ZONA[zona], true) then
@@ -622,6 +652,7 @@ function Crea(brain)
         Riservate = {}, -- [fabbrica] = true: la prende un potenziamento
         Ordini = {}, -- [fabbrica] = { Tipo, Id, Dal, Nato }
         Chieste = {}, -- [zona] = la richiesta aperta
+        Presto = {}, -- [zona] = tick dell'ultimo esploratore passato davanti agli ingegneri
         Numero = 0,
         Occupate = { terra = {}, aria = {} }, -- { Tick, Ferme, Finite }
         Fermi = {}, -- { Tick, Senza, Tutte }

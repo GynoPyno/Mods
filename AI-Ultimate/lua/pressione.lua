@@ -46,6 +46,7 @@ function Crea(brain)
         Livelli = {}, -- per armata, il livello più alto mai visto
         Recenti = {}, -- perdite in base degli ultimi secondi
         Statistica = 0,
+        MinacciaTerra = 0, MinacciaAria = 0, -- massa del nemico più forte fra quelli conosciuti
         CalmoDal = false,
     }
 end
@@ -272,6 +273,7 @@ local function Giro(brain)
     local nostre = Nostre(brain)
     local g = Guarda(brain, Nemici(brain))
     p.Lontano = g.Lontano
+    p.MinacciaTerra, p.MinacciaAria = g.Terra, g.Aria
     Copertura(brain, nostre, g)
     Attacco(brain, nostre, Vicini(brain, g.Medie))
     Spinta(p, nostre, g)

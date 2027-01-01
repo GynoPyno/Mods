@@ -6,6 +6,8 @@ local Base = import('/mods/AI-Ultimate/lua/base.lua')
 local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 
 local CARRI = { 'uel0201', 'ual0201', 'url0107', 'xsl0201' }
+-- con false la scena economia non regala niente: l'IA parte dal solo comandante
+REGALI = false
 
 local function Scrivi(brain, testo)
     Diario.Scrivi(brain, 'prova', testo)
@@ -967,8 +969,10 @@ end
 function Crescita(brain)
     WaitTicks(51)
     local scena = Scena(brain)
-    Ingegneri(brain, scena, 4)
-    brain:ForkThread(Edifici)
+    if REGALI then
+        Ingegneri(brain, scena, 4)
+        brain:ForkThread(Edifici)
+    end
 
     local prima = brain.EnergyDepleted
     local filo = brain:ForkThread(function()
@@ -982,7 +986,7 @@ function Crescita(brain)
     local riga, militari = OGNI_CRESCITA, false
     while true do
         local tick = GetGameTick()
-        if not militari and tick >= ORA_MILITARI then
+        if REGALI and not militari and tick >= ORA_MILITARI then
             militari = true
             Militari(brain)
         end
@@ -1002,5 +1006,5 @@ end
 function AvviaEconomia(brain)
     Diario.Canali.prova = true
     brain:ForkThread(Crescita)
-    brain:ForkThread(Lasciato)
+    if REGALI then brain:ForkThread(Lasciato) end
 end

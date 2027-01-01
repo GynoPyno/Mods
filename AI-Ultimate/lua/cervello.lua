@@ -14,6 +14,7 @@ local Cantieri = import('/mods/AI-Ultimate/lua/cantieri.lua')
 local Produzione = import('/mods/AI-Ultimate/lua/produzione.lua')
 local Sviluppo = import('/mods/AI-Ultimate/lua/sviluppo.lua')
 local Recupero = import('/mods/AI-Ultimate/lua/recupero.lua')
+local Difese = import('/mods/AI-Ultimate/lua/difese.lua')
 
 AIBrain = Class(StandardBrain) {
 
@@ -32,6 +33,7 @@ AIBrain = Class(StandardBrain) {
         Cantieri.Crea(self)
         Produzione.Crea(self)
         Sviluppo.Crea(self)
+        Difese.Crea(self)
         self.TettoUnita = Opzioni.Numero('AIUltimateUnita')
         Bonus.Imposta(self, Opzioni.Numero('AIUltimateRisorse'), Opzioni.Numero('AIUltimateCostruzione'))
         -- per ultimo: da qui in poi FAF dà i bonus alle unità create
@@ -97,7 +99,10 @@ AIBrain = Class(StandardBrain) {
         Diario.Scrivi(self, 'bilancio', string.format('economia=%d militare=%d a_sorte=%s',
             self.Profilo.Economia, 100 - self.Profilo.Economia, self.Profilo.Sorteggiata and 'si' or 'no'))
         -- l'analisi della mappa può fallire
-        if self.Territorio then Base.Avvia(self) end
+        if self.Territorio then
+            Base.Avvia(self)
+            Profilo.Sorteggia(self)
+        end
         if self.Territorio then Economia.Avvia(self) end
         -- nelle misure e nella scena della base gli ingegneri li comanda la prova
         local sonda = ScenarioInfo.Options.AIUltimateSonda
@@ -107,6 +112,7 @@ AIBrain = Class(StandardBrain) {
             Produzione.Avvia(self)
             -- dopo: legge la massa per zona che produzione ha già contato
             Sviluppo.Avvia(self)
+            Difese.Avvia(self)
         end
         if ScenarioInfo.Options.AIUltimateSonda == 'si' then
             import('/mods/AI-Ultimate/lua/sonda.lua').Avvia(self)

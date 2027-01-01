@@ -23,6 +23,11 @@ local CONTROLLO_MAGAZZINI = 50
 local SCORTA_SECONDI = 60 -- di consumo di energia che i magazzini devono tenere
 local SCORTA_URGENTE = 15 -- sotto, i magazzini di energia passano davanti ai giacimenti
 local SCORTE_INSIEME = 3
+local APERTURA_FABBRICA = 300
+local APERTURA_ESTRATTORI = 4
+local APERTURA_GENERATORI = 2
+local APERTURA_VICINI = 60
+local APERTURA_ENERGIA = 5 -- secondi di domanda: sotto, l'energia sta finendo
 
 local SUL_POSTO = 2
 local SUL_PUNTO = 0.5
@@ -761,6 +766,71 @@ end
 
 ------------------------------------------------------------------------------------------------
 
+-- Durante l'apertura l'elenco si riduce a ciò che porta ai primi estrattori. `inizio`: il tick dell'avvio
+local function Apertura(brain, g, unita, richieste, inizio)
+    local e = brain.Economia
+    if e.Apertura == 'fabbrica' then
+        local fabbrica = false
+        for i = 1, table.getn(unita) do
+            local c = Categorie(unita[i])
+            if c.STRUCTURE and c.FACTORY then fabbrica = true end
+        end
+        if not fabbrica and g.Tick - inizio < APERTURA_FABBRICA then
+            g.Dopo = {}
+            return {}
+        end
+        e.Apertura = 'estrattori'
+        Diario.Scrivi(brain, 'economia', 'apertura: estrattori')
+    end
+    if e.Apertura ~= 'estrattori' then return richieste end
+
+    local generatori = 0
+    for i = 1, table.getn(unita) do
+        local c = Categorie(unita[i])
+        if c.STRUCTURE and c.ENERGYPRODUCTION then generatori = generatori + 1 end
+    end
+    local estrattori, daFare = 0, false
+    for i = 1, table.getn(e.Posti) do
+        local p = e.Posti[i]
+        if p.Tipo == 'massa' then
+            local mio = p.Stato == 'mio'
+            if mio and p.Finito then estrattori = estrattori + 1 end
+            if p.Distanza <= APERTURA_VICINI and ((mio and not p.Finito) or Richiedibile(brain, p, g.Tick)) then
+                daFare = true
+            end
+        end
+    end
+    if estrattori >= APERTURA_ESTRATTORI or not daFare then
+        e.Apertura = nil
+        Diario.Scrivi(brain, 'economia', string.format('apertura: finita estrattori=%d generatori=%d',
+            estrattori, generatori))
+        return richieste
+    end
+
+    local tenute = {}
+    for i = 1, table.getn(richieste) do
+        local r = richieste[i]
+        if r.Voce == 'Energia' and r.Bersaglio then table.insert(tenute, r) end
+    end
+    local scarsa = g.Tick > 10 and brain:GetEconomyStored('ENERGY') < APERTURA_ENERGIA * g.Domanda
+    -- uno per volta, e anche se sopra non ne è stato scelto nessuno: con l'entrata che basta, dopo il primo non
+    -- ci sarebbe richiesta
+    if (generatori < APERTURA_GENERATORI or scarsa) and not tenute[1] then
+        local id = e.Catalogo.Generatori[1].Id
+        Aggiungi(g, tenute, {
+            Chiave = 'generatore', Voce = 'Energia', Lato = 'economia', Blueprint = id, Forza = Forza(brain, g, id),
+        })
+    end
+    -- l'idrocarburo scelto e qui nascosto non deve risultare «nessuno costruisce»
+    if e.Scelta then e.Scelta.Dal = g.Tick end
+    for i = 1, table.getn(richieste) do
+        if richieste[i].Voce == 'Estrattori' then table.insert(tenute, richieste[i]) end
+    end
+    g.Dopo = {}
+    for i = 1, table.getn(tenute) do g.Dopo[tenute[i].Chiave] = tenute[i].Dal end
+    return tenute
+end
+
 local function NostreVive(brain)
     local tutte = brain:GetListOfUnits(NOSTRE, false)
     local vive = {}
@@ -770,7 +840,7 @@ local function NostreVive(brain)
     return vive
 end
 
-local function Giro(brain)
+local function Giro(brain, inizio)
     local e = brain.Economia
     local g = { Tick = GetGameTick(), Prima = e.Dal, Dopo = {}, Estrattori = {}, Magazzini = {}, Puo = {} }
     local unita = NostreVive(brain)
@@ -820,6 +890,7 @@ local function Giro(brain)
     for i = 1, table.getn(scorte) do table.insert(suiPosti, prima + i - 1, scorte[i]) end
     for i = 1, table.getn(suiPosti) do table.insert(richieste, suiPosti[i]) end
     if fabbricatore then Aggiungi(g, richieste, fabbricatore) end
+    richieste = Apertura(brain, g, unita, richieste, inizio)
     e.Richieste, e.Dal = richieste, g.Dopo
     e.Tick = g.Tick
 end
@@ -880,8 +951,9 @@ end
 
 local function Ciclo(brain)
     local riga = OGNI_RIGA
+    local inizio = GetGameTick()
     while true do
-        Giro(brain)
+        Giro(brain, inizio)
         if GetGameTick() >= riga then
             Riferisci(brain)
             riga = riga + OGNI_RIGA
@@ -909,6 +981,7 @@ function Crea(brain)
         Cantieri = {}, -- [generatore a metà] = { Quanto, Tick }: quando è avanzato l'ultima volta
         Entrata = 0, Fisso = 0, Domanda = 0, Grosso = 0,
         Tiene = 0, Minuto = 0, -- capienza di energia e quella che servirebbe
+        Apertura = nil, -- 'fabbrica', poi 'estrattori', poi nil: lo mette Avvia e va solo avanti
     }
 end
 
@@ -937,5 +1010,6 @@ function Avvia(brain)
     Diario.Scrivi(brain, 'economia', string.format(
         'catalogo estrattore=%s magazzino=%s generatori=%s idrocarburi=%s fabbricatori=%s magazzino_energia=%s',
         k.Estrattore, k.Magazzino, Ids(k.Generatori), Ids(k.Idrocarburi), Ids(k.Fabbricatori), k.MagazzinoEnergia.Id))
+    e.Apertura = 'fabbrica'
     brain:ForkThread(Ciclo)
 end

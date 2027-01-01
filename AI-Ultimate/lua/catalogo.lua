@@ -79,6 +79,29 @@ function Ruolo(bp)
     return 'altro'
 end
 
+-- Se un'arma vera dell'edificio colpisce a terra, e se colpisce in aria. Le categorie delle mod mentono (BRNT2EPD di
+-- Total Mayhem ha ANTIAIR e spara solo a terra): si guardano le armi. I campi possono mancare.
+function Colpisce(bp)
+    local terra, aria = false, false
+    local armi = bp.Weapon or {}
+    for i = 1, table.getn(armi) do
+        local a = armi[i]
+        -- solo contro missili, siluri o satelliti: non difende da carri e aerei. 'AIR' invece è una contraerea
+        local soli = a.TargetRestrictOnlyAllow or ''
+        local intercetta = string.find(soli, 'MISSILE') or string.find(soli, 'TORPEDO') or string.find(soli, 'SATELLITE')
+        local diMorte = a.FireOnDeath or a.Label == 'DeathWeapon' or a.DisplayName == 'Death Nuke'
+        local strati = a.FireTargetLayerCapsTable and a.FireTargetLayerCapsTable.Land
+        if strati and a.RangeCategory ~= 'UWRC_Countermeasure' and not intercetta and not diMorte
+            and a.Damage and a.Damage ~= 0 then
+            for parola in string.gfind(strati, '[^|]+') do
+                if parola == 'Land' then terra = true end
+                if parola == 'Air' then aria = true end
+            end
+        end
+    end
+    return terra, aria
+end
+
 function Crea(brain)
     local fazione = FAZIONI[brain:GetFactionIndex()]
     if not fazione then error('catalogo: fazione sconosciuta: ' .. tostring(brain:GetFactionIndex())) end
