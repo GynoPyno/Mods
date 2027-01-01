@@ -491,20 +491,38 @@ local function ChiediPosto(brain, l)
     end
 end
 
+-- Chiuso fra gli edifici il motore gli toglie ogni ordine di cammino: in una partita uno solo ha fatto fallire dieci
+-- lavori in mezzo minuto. Il primo può essere colpa del posto, dal secondo di fila è colpa sua, e il posto non aspetta.
+-- `certo`: ha avuto un ordine per mezzo minuto e non si è mosso.
+local function Incastrata(brain, m, l, certo)
+    local u = m.Unita
+    if not l.Punto or Distanza(u:GetPosition(), l.Punto) <= m.Portata + 1 then return false end
+    m.Persi = (m.Persi or 0) + 1
+    if m.Persi < 2 and not certo then return false end
+    local p = u:GetPosition()
+    m.FinoA = GetGameTick() + INCASTRATA
+    Diario.Scrivi(brain, 'cantieri', string.format('incastrata chi=%s x=%d z=%d', Nome(m), Intero(p[1]), Intero(p[3])))
+    return true
+end
+
 -- Si guarda se si muove, non se si avvicina: per aggirare un ostacolo ci si allontana anche a lungo
 local function Bloccate(brain, l)
     local tick = GetGameTick()
     for i = table.getn(l.Mani), 1, -1 do
         local m = l.Mani[i]
         local u = m.Unita
-        if u:IsUnitState('Building') or u:IsUnitState('Repairing') or u:IsUnitState('Reclaiming') or u:IsPaused()
-            or Distanza(u:GetPosition(), m.Ferma) >= SPOSTATO then
-            m.Ferma, m.FermaDal, m.Persi = Copia(u:GetPosition()), tick, 0
+        local mossa = Distanza(u:GetPosition(), m.Ferma) >= SPOSTATO
+        -- chi costruisce qualcosa a portata può essere incastrato lo stesso
+        if mossa then m.Persi, m.FinoA = 0, nil end
+        if mossa or u:IsUnitState('Building') or u:IsUnitState('Repairing') or u:IsUnitState('Reclaiming') or u:IsPaused() then
+            m.Ferma, m.FermaDal = Copia(u:GetPosition()), tick
         elseif l.Bersaglio and not m.Ripetuto and tick - m.Dal > APPENA_ORDINATO and u:IsIdleState() then
             -- ha perso l'ordine a cantiere aperto: lo riceve una volta ancora, poi vale la regola dei bloccati
             m.Ripetuto, m.Dal = true, tick
             Ordina(m, l)
         elseif tick - m.FermaDal >= BLOCCATO then
+            -- può essere colpa sua o del posto, per esempio oltre l'acqua: aspettano tutti e due
+            Incastrata(brain, m, l, true)
             if table.getn(l.Mani) == 1 and not l.Bersaglio then return Chiudi(brain, l, 'bloccato') end
             IssueClearCommands({ u })
             Stacca(l, m)
@@ -515,19 +533,6 @@ local function Bloccate(brain, l)
             end
         end
     end
-end
-
--- Chiuso fra gli edifici il motore gli toglie ogni ordine di cammino: in una partita uno solo ha fatto fallire dieci
--- lavori in mezzo minuto. Il primo può essere colpa del posto, dal secondo di fila è colpa sua, e il posto non aspetta.
-local function Incastrata(brain, m, l)
-    local u = m.Unita
-    if not l.Punto or Distanza(u:GetPosition(), l.Punto) <= m.Portata + 1 then return false end
-    m.Persi = (m.Persi or 0) + 1
-    if m.Persi < 2 then return false end
-    local p = u:GetPosition()
-    m.FinoA = GetGameTick() + INCASTRATA
-    Diario.Scrivi(brain, 'cantieri', string.format('incastrata chi=%s x=%d z=%d', Nome(m), Intero(p[1]), Intero(p[3])))
-    return true
 end
 
 -- Un ingegnere chiamato da lontano cammina fin quasi a contatto: arrivato a tiro l'ordine si ridà, una volta sola.

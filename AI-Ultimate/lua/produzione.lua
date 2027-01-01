@@ -20,6 +20,7 @@ local FINESTRA_OCCUPATE = 600
 local FORZA_PER_MASSA = 3 / 0.7
 local MINIMO = 10
 local TETTO_T1 = 30
+local PRIMI = 4 -- ingegneri di ogni livello nuovo che escono anche se altri sono fermi: sanno fare cose nuove
 local QUOTA_TETTO = 0.05
 local FABBRICHE_MASSIME = 6
 local OCCUPATE_BASTANO = 0.8
@@ -248,6 +249,7 @@ local function Aggiungi(g, tipo, id, f)
         g.Quanti, g.Facendo = g.Quanti + 1, g.Facendo + 1
         if not (c.TECH2 or c.TECH3) then g.T1 = g.T1 + 1 end
         g.Forza = g.Forza + bp.Economy.BuildRate * f:GetBuildRate() / f:GetBlueprint().Economy.BuildRate
+        g.PerLivello[Livello(id)] = g.PerLivello[Livello(id)] + 1
     elseif tipo == 'esploratore' then
         local zona = c.AIR and 'aria' or 'terra'
         g.Scout[zona] = g.Scout[zona] + 1
@@ -268,7 +270,7 @@ end
 local function Conta(brain, finite, tick)
     local P = brain.Produzione
     local g = {
-        Tick = tick, Quanti = 0, T1 = 0, Forza = 0, Facendo = 0, Scout = { terra = 0, aria = 0 },
+        Tick = tick, Quanti = 0, T1 = 0, PerLivello = { 0, 0, 0 }, Forza = 0, Facendo = 0, Scout = { terra = 0, aria = 0 },
         Tetto = math.floor(QUOTA_TETTO * brain.TettoUnita), Fabbriche = table.getn(finite),
     }
     local mani = brain:GetListOfUnits(MANI, false)
@@ -279,6 +281,7 @@ local function Conta(brain, finite, tick)
             local c = u:GetBlueprint().CategoriesHash
             if not (c.COMMAND or c.SUBCOMMANDER) then
                 g.Quanti = g.Quanti + 1
+                g.PerLivello[Livello(u:GetUnitId())] = g.PerLivello[Livello(u:GetUnitId())] + 1
                 if not (c.TECH2 or c.TECH3) then g.T1 = g.T1 + 1 end
             end
         end
@@ -303,6 +306,7 @@ local function Serve(brain, g, livello)
     if livello == 1 and g.T1 >= TETTO_T1 then return false, 'tetto_t1' end
     if g.Quanti < MINIMO then return true, 'minimo' end
     if brain.Pressione.Attacco then return false, 'attacco' end
+    if livello > 1 and g.PerLivello[livello] < PRIMI then return true, 'primi' end
     if g.Fermi then return false, 'fermi' end
     if g.Forza < brain.Produzione.ForzaServe then return true, 'forza' end
     return false, 'forza'

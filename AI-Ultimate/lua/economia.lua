@@ -234,13 +234,17 @@ local function Estrattori(brain, g)
     end
 end
 
--- Un rappresentante per tipo di ingegnere finito; il comandante ha il suo tipo
-local function Costruttori(unita)
+-- Un rappresentante per tipo di ingegnere finito; il comandante ha il suo tipo. Non chi è incastrato: in una partita il
+-- comandante era l'unico a saper fare i generatori T3, ed è rimasto quattro minuti senza finirne uno.
+local function Costruttori(brain, unita)
     local lista, visti = {}, {}
+    local per = brain.Cantieri and brain.Cantieri.PerUnita or {}
+    local tick = GetGameTick()
     for i = 1, table.getn(unita) do
         local u = unita[i]
         local c = Categorie(u)
-        if (c.ENGINEER or c.COMMAND) and Finita(u) and not visti[u:GetUnitId()] then
+        if (c.ENGINEER or c.COMMAND) and Finita(u) and not visti[u:GetUnitId()]
+            and not (per[u] and per[u].FinoA and tick < per[u].FinoA) then
             visti[u:GetUnitId()] = true
             table.insert(lista, u)
         end
@@ -844,7 +848,7 @@ local function Giro(brain, inizio)
     local e = brain.Economia
     local g = { Tick = GetGameTick(), Prima = e.Dal, Dopo = {}, Estrattori = {}, Magazzini = {}, Puo = {} }
     local unita = NostreVive(brain)
-    g.Costruttori = Costruttori(unita)
+    g.Costruttori = Costruttori(brain, unita)
 
     Stati(brain, unita)
     Estrattori(brain, g)
