@@ -47,6 +47,9 @@ local function Livello(c)
     return 0
 end
 
+-- Classi che dicono a che livello combatte un nemico: un estrattore T2 lo fanno tutti presto, e non spara
+local GUERRA = { Fabbriche = true, Contraerea = true, Difese = true, Aria = true, Mare = true, Terra = true }
+
 local function Costo(bp)
     local massa = bp.Economy and bp.Economy.BuildCostMass
     if massa then return massa end
@@ -155,7 +158,7 @@ function Avviso(brain, segnale, tipo, valore)
 end
 
 local function Totali()
-    local t = { IgnotiSuolo = 0, IgnotiAria = 0, Livello = 0, Sperimentali = {}, Atomiche = {} }
+    local t = { IgnotiSuolo = 0, IgnotiAria = 0, Livello = 0, LivelloGuerra = 0, Sperimentali = {}, Atomiche = {} }
     for i = 1, table.getn(CLASSI) do t[CLASSI[i]] = { Massa = 0, Quante = 0, Fidata = 0 } end
     -- contati anche nella loro classe: chi misura la minaccia li toglie
     t.Esploratori = {}
@@ -183,6 +186,7 @@ local function Somma(t, nota)
     elseif nota.Livello > t.Livello then
         t.Livello = nota.Livello
     end
+    if GUERRA[nota.Classe] then t.LivelloGuerra = math.max(t.LivelloGuerra, nota.Livello) end
     if nota.Atomica then table.insert(t.Atomiche, nota) end
 end
 

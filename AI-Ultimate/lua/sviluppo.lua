@@ -16,6 +16,9 @@ local RIPROVA = 600
 local ASPETTA_POSTO = 600 -- quanto si tiene prenotata l'energia per la prima principale
 
 local ATTESA, ATTESA_FRETTA = 60, 120 -- secondi di massa della zona che pagano la principale
+-- Massa spesa in tutta la partita prima di salire a quel livello: cresce con l'economia, non con l'orologio.
+-- Provvisorio: la regola dell'utente è salire quando i nemici resistono, e serve il risultato degli attacchi
+local SPESA = { [2] = 20000, [3] = 100000 }
 local QUOTA = 0.2 -- della massa della zona, ai potenziamenti
 local RISERVE_PER_FABBRICA, RISERVE_MINIME, RISERVE_DA = 0.1, 2, 5
 
@@ -89,7 +92,7 @@ end
 
 local function Nemico(brain)
     local massimo = 0
-    for _, livello in brain.Pressione.Livelli do massimo = math.max(massimo, livello) end
+    for _, livello in brain.Pressione.LivelliGuerra do massimo = math.max(massimo, livello) end
     return massimo
 end
 
@@ -98,10 +101,17 @@ local function Sale(brain, zona, finite, tick)
     local livello = S.Meta[zona] + 1
     local p = brain.Pressione
     if livello > 3 or p.Scoperta or p.Attacco or not finite[1] then return end
-    if not finite[2] and not AvanzaMassa(brain) then return end
     local stato = brain.Produzione.Stato[zona]
     if not stato then return end
     local nemico = Nemico(brain)
+    local serve = nemico >= livello and SPESA[livello] / 2 or SPESA[livello]
+    -- l'unica fabbrica della zona, mentre si potenzia, non produce: può aspettare di più, ma non per sempre
+    if not finite[2] then
+        if not AvanzaMassa(brain) then return end
+        serve = 2 * serve
+    end
+    local spesa = brain:GetArmyStat('Economy_TotalConsumed_Mass', 0).Value
+    if spesa < serve then return end
     -- il T3 non serve a niente contro chi è al T1: ci si va se avanza massa da un po'
     if livello == 3 and nemico < 2 and not (S.AvanzaDal and tick - S.AvanzaDal >= AVANZA_DA) then return end
     local costo = nil
@@ -110,8 +120,8 @@ local function Sale(brain, zona, finite, tick)
     end
     if not costo or costo > stato.Massa * (nemico >= livello and ATTESA_FRETTA or ATTESA) then return end
     S.Meta[zona] = livello
-    Diario.Scrivi(brain, 'sviluppo', string.format('sale zona=%s a=%d massa=%d nemico=%d attesa=%d', zona, livello,
-        math.floor(stato.Massa), nemico, math.floor(costo / stato.Massa)))
+    Diario.Scrivi(brain, 'sviluppo', string.format('sale zona=%s a=%d massa=%d nemico=%d attesa=%d spesa=%d', zona, livello,
+        math.floor(stato.Massa), nemico, math.floor(costo / stato.Massa), math.floor(spesa)))
 end
 
 ------------------------------------------------------------------------------------------------

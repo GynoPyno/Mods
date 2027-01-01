@@ -44,6 +44,7 @@ function Crea(brain)
         UltimoAttacco = nil, -- { Persa = , Durata = secondi }
         Attivi = {}, -- posizioni dei nemici che si vedono adesso e possono attaccare
         Livelli = {}, -- per armata, il livello più alto mai visto
+        LivelliGuerra = {}, -- lo stesso senza economia, radar e ingegneri
         Recenti = {}, -- perdite in base degli ultimi secondi
         Statistica = 0,
         MinacciaTerra = 0, MinacciaAria = 0, -- massa del nemico più forte fra quelli conosciuti
@@ -151,6 +152,7 @@ local function Guarda(brain, nemici)
                 + Esercito(t, 'Mare', 'Massa') + (t.IgnotiSuolo + t.IgnotiAria) * media
         end
         p.Livelli[armata] = livello
+        p.LivelliGuerra[armata] = math.max(p.LivelliGuerra[armata] or 0, t and t.LivelloGuerra or 0)
         if livello == 0 or livello >= 3 or (t and (t.Sperimentali[1] or t.Atomiche[1])) then
             g.Lontano = true
         end
