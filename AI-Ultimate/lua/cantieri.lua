@@ -14,6 +14,7 @@ local Diario = import('/mods/AI-Ultimate/lua/diario.lua')
 -- tempi in tick
 local DURATA_GIRO = 10
 local APPENA_ORDINATO = 20
+local INCASTRATA = 600 -- chi non riesce a muoversi riceve solo lavori a portata
 local SENZA_RICHIESTA = 20
 local BLOCCATO = 300
 local ATTESA = 300
@@ -498,7 +499,7 @@ local function Bloccate(brain, l)
         local u = m.Unita
         if u:IsUnitState('Building') or u:IsUnitState('Repairing') or u:IsUnitState('Reclaiming') or u:IsPaused()
             or Distanza(u:GetPosition(), m.Ferma) >= SPOSTATO then
-            m.Ferma, m.FermaDal = Copia(u:GetPosition()), tick
+            m.Ferma, m.FermaDal, m.Persi = Copia(u:GetPosition()), tick, 0
         elseif l.Bersaglio and not m.Ripetuto and tick - m.Dal > APPENA_ORDINATO and u:IsIdleState() then
             -- ha perso l'ordine a cantiere aperto: lo riceve una volta ancora, poi vale la regola dei bloccati
             m.Ripetuto, m.Dal = true, tick
@@ -514,6 +515,19 @@ local function Bloccate(brain, l)
             end
         end
     end
+end
+
+-- Chiuso fra gli edifici il motore gli toglie ogni ordine di cammino: in una partita uno solo ha fatto fallire dieci
+-- lavori in mezzo minuto. Il primo può essere colpa del posto, dal secondo di fila è colpa sua, e il posto non aspetta.
+local function Incastrata(brain, m, l)
+    local u = m.Unita
+    if not l.Punto or Distanza(u:GetPosition(), l.Punto) <= m.Portata + 1 then return false end
+    m.Persi = (m.Persi or 0) + 1
+    if m.Persi < 2 then return false end
+    local p = u:GetPosition()
+    m.FinoA = GetGameTick() + INCASTRATA
+    Diario.Scrivi(brain, 'cantieri', string.format('incastrata chi=%s x=%d z=%d', Nome(m), Intero(p[1]), Intero(p[3])))
+    return true
 end
 
 -- Un ingegnere chiamato da lontano cammina fin quasi a contatto: arrivato a tiro l'ordine si ridà, una volta sola.
@@ -561,7 +575,9 @@ local function Procede(brain, l)
         if tick - l.Visto > SENZA_RICHIESTA then return Chiudi(brain, l, 'annullato') end
         for i = 1, table.getn(l.Mani) do
             local m = l.Mani[i]
-            if tick - m.Dal > APPENA_ORDINATO and m.Unita:IsIdleState() then return Chiudi(brain, l, 'fallito') end
+            if tick - m.Dal > APPENA_ORDINATO and m.Unita:IsIdleState() then
+                return Chiudi(brain, l, Incastrata(brain, m, l) and 'incastrata' or 'fallito')
+            end
         end
     end
     DaLontano(brain, l)
@@ -849,12 +865,13 @@ local function Scegli(brain, g, punti, mani, id, raggio, spazio)
         local posizione = m.Posizione
         local x, z = posizione[1], posizione[3]
         local punto, distanza = nil, nil
+        local arriva = m.FinoA and g.Tick < m.FinoA and m.Portata
         local quanti = (not spazio or m.Unita:GetBuildRate() <= spazio) and quanti or 0
         for j = 1, quanti do
             local p = punti[j]
             local dx, dz = p[1] - x, p[3] - z
             local d = sqrt(dx * dx + dz * dz)
-            if (not distanza or d < distanza) and (not raggio or d <= raggio)
+            if (not distanza or d < distanza) and (not raggio or d <= raggio) and (not arriva or d <= arriva)
                 and (not m.Comandante or Vicino(brain, m, p)) then
                 if tenuta and fuori[j] then
                     if not m.Lavoro then m.Trattenuta = g.Tick end
@@ -1214,7 +1231,7 @@ local function Scambia(brain, g, n, suo)
         local l = lavori[i]
         local m = l.Mani[1]
         if l ~= suo and m and not l.Bersaglio and l.Punto and l.Voce ~= 'Energia' and l.Voce ~= 'Difese'
-            and not m.Comandante and not (stretta and (Uscirebbe(brain, n, suo, l) or Uscirebbe(brain, m, l, suo))) then
+            and not m.Comandante and not (m.FinoA and g.Tick < m.FinoA) and not (stretta and (Uscirebbe(brain, n, suo, l) or Uscirebbe(brain, m, l, suo))) then
             local guadagno = sua + Strada(m, Distanza(m.Posizione, l.Punto)) - Strada(n, Distanza(n.Posizione, l.Punto))
                 - Strada(m, Distanza(m.Posizione, dove))
             if guadagno > migliore and Puo(g, n, l.Blueprint) and Puo(g, m, suo.Blueprint)
